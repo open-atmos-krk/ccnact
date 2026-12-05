@@ -1,19 +1,22 @@
-from ccnact import parcel
 import time
+
 import numpy as np
 
-def test_analytical_jacobian_against_scipy(example_parameters):
+from ccnact import parcel
+
+
+def test_analytical_jacobian_against_scipy():
+    """test analytical jacobian values against scipy jacobian"""
     # TODO: check results equivalent (up to epsilon...)
     # arrange
-    output = {}
 
     # act
-
 
     # assert
 
 
 def test_jacobian_execution_time(example_parameters):
+    """test speedup using analytic jacobian vs none in solve_ivp function"""
     # TODO: check with Jacobian makes it faster
     # TODo check dependence on n_iters
     # arrange
@@ -36,5 +39,5 @@ def test_jacobian_execution_time(example_parameters):
     speedup = np.median(times[0]) / np.median(times[2])
 
     expected_speedup_macos = 5.2
-    print(speedup) # FIXME it is for checking different platforms
+    print(speedup)  # FIXME it is for checking different platforms
     assert speedup > expected_speedup_macos

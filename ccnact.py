@@ -13,6 +13,7 @@ used within tests, by default all computations are done on pure floats).
 
 import math
 from collections import namedtuple
+from functools import Placeholder, partial
 from importlib.metadata import PackageNotFoundError, version
 from typing import Iterable
 
@@ -20,7 +21,6 @@ import numpy as np
 import pint
 import scipy
 from scipy.optimize import elementwise as scipy_optimize_elementwise
-from functools import partial,Placeholder
 
 try:
     __version__ = version(__name__)
@@ -357,67 +357,52 @@ def jacobian(_, y, __, e, c, s, ix, jac):
     stems from two gas state variables (e.g., T, p).
     """
 
-
     ρ_d, ρ_vs, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
     q_v = s.q_t - e.q_l(c, s, r_w=r_w)
     RH = e.RH(q_v=q_v, ρ_vs=ρ_vs, ρ_d=ρ_d)
     RH_eq = e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T])
 
     # TODO AJ assert abs(jac[ix.p_d, ix.p_d] old - jac[ix.p_d, ix.p_d] new) < eps
-    jac[ix.p_d, ix.p_d] = - s.w * c.g / c.R_d / y[ix.T]
-    jac[ix.p_d, ix.T] = s.w * c.g * y[ix.p_d] / c.R_d / y[ix.T]**2
+    jac[ix.p_d, ix.p_d] = -s.w * c.g / c.R_d / y[ix.T]
+    jac[ix.p_d, ix.T] = s.w * c.g * y[ix.p_d] / c.R_d / y[ix.T] ** 2
     jac[ix.p_d, ix.x] = 0
 
     dp_vs_dT = (
-            e.p_vs(c, y[ix.T]) * c.B80_G1 * c.B80_G2
-            / (y[ix.T] - c.T_0C + c.B80_G2) ** 2
+        e.p_vs(c, y[ix.T]) * c.B80_G1 * c.B80_G2 / (y[ix.T] - c.T_0C + c.B80_G2) ** 2
     )
-    dρ_vs_dT = (dp_vs_dT / y[ix.T] - e.p_vs(c, y[ix.T]) / y[ix.T]**2) / c.R_v
+    dρ_vs_dT = (dp_vs_dT / y[ix.T] - e.p_vs(c, y[ix.T]) / y[ix.T] ** 2) / c.R_v
     dRH_dp_d = RH / y[ix.p_d]
-    dRH_dT = - RH * dp_vs_dT / e.p_vs(c, y[ix.T])
-    dRH_dx = (
-        -ρ_d / ρ_vs
-        * (4 * np.pi * c.ρ_w / s.m_d)
-        * s.ξ * r_w**3
-    )
+    dRH_dT = -RH * dp_vs_dT / e.p_vs(c, y[ix.T])
+    dRH_dx = -ρ_d / ρ_vs * (4 * np.pi * c.ρ_w / s.m_d) * s.ξ * r_w**3
 
     A = 2 * s.σ_w / (c.R_v * c.ρ_w)
-    dRH_eq_dT = - RH_eq * A / (y[ix.T]**2 * r_w)
+    dRH_eq_dT = -RH_eq * A / (y[ix.T] ** 2 * r_w)
 
-    r3 = r_w ** 3
-    rd3 = s.r_d ** 3
+    r3 = r_w**3
+    rd3 = s.r_d**3
 
     dRH_eq_dx = RH_eq * (
-            3 * r3 / (r3 - rd3)
-            - 3 * r3 / (r3 - rd3 * (1 - s.κ))
-            - A / (y[ix.T] * r_w)
+        3 * r3 / (r3 - rd3) - 3 * r3 / (r3 - rd3 * (1 - s.κ)) - A / (y[ix.T] * r_w)
     )
 
     eye = np.eye(len(r_w))
-    K = c.D_v * ρ_vs / (c.ρ_w * r_w ** 2)
+    K = c.D_v * ρ_vs / (c.ρ_w * r_w**2)
     F = dr_w__dt / r_w
     dF_dx = (
-            K[:, None]
-            * (
-                    dRH_dx[None, :]
-                    - eye * dRH_eq_dx[:, None]
-            )
-            - 2 * eye * F[:, None]
+        K[:, None] * (dRH_dx[None, :] - eye * dRH_eq_dx[:, None]) - 2 * eye * F[:, None]
     )
-    dF_dp_d = c.D_v * ρ_vs / (c.ρ_w * r_w ** 2) * dRH_dp_d
+    dF_dp_d = c.D_v * ρ_vs / (c.ρ_w * r_w**2) * dRH_dp_d
     dF_dT = (
-            c.D_v / (c.ρ_w * r_w ** 2)
-            * (
-                    dρ_vs_dT * (RH - RH_eq)
-                    + ρ_vs * (dRH_dT - dRH_eq_dT)
-            )
+        c.D_v
+        / (c.ρ_w * r_w**2)
+        * (dρ_vs_dT * (RH - RH_eq) + ρ_vs * (dRH_dT - dRH_eq_dT))
     )
 
     jac[ix.x, ix.x] = dF_dx
     jac[ix.x, ix.p_d] = dF_dp_d
     jac[ix.x, ix.T] = dF_dT
 
-    weights = s.ξ * r_w ** 3
+    weights = s.ξ * r_w**3
     C = 4 * np.pi * c.ρ_w / s.m_d
     ddq_v_dx = -C * weights @ dF_dx + 3 * weights * F
     ddq_v_dp_d = -C * weights @ dF_dp_d
@@ -428,15 +413,19 @@ def jacobian(_, y, __, e, c, s, ix, jac):
     jac[ix.T, ix.T] = -c.l_v / c.c_pd * ddq_v_dT
     return jac
 
+
 def jacobian_scipy(_, y, __, e, c, s, ix, jac):
     res = scipy.differentiate.jacobian(
-        lambda x: np.apply_along_axis(partial(ode_rhs, _, Placeholder, __, e, c, s, ix, jac), axis=0, arr=x),
-        y
+        lambda x: np.apply_along_axis(
+            partial(ode_rhs, _, Placeholder, __, e, c, s, ix, jac), axis=0, arr=x
+        ),
+        y,
     )
     jac = res.df
     return jac
 
-def solve(*, c, s, ix, y0, stop_at_s_max, method, rtol, analytic_jacobian):
+
+def solve(*, c, s, ix, y0, stop_at_s_max, method, rtol, analytic_jacobian=0):
     """performs time integration using SciPy's interface to LSODA
     analytic_jacobian:
         - 0: when False
@@ -445,9 +434,9 @@ def solve(*, c, s, ix, y0, stop_at_s_max, method, rtol, analytic_jacobian):
     #TODO set only two options for analytical jacobian: True and False
     """
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-        if analytic_jacobian==0:
+        if analytic_jacobian == 0:
             jac = None
-        elif analytic_jacobian==1:
+        elif analytic_jacobian == 1:
             jac = jacobian_scipy
         else:
             jac = jacobian
