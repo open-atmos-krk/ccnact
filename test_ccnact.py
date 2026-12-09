@@ -150,15 +150,15 @@ class TestExampleBasics:
 
     # pylint:disable=missing-function-docstring
 
-    @staticmethod
     @pytest.fixture(scope="session", name="nb_vars_basics")
+    @staticmethod
     def variables_fixture_basics():
         return notebook_vars(
             file=Path(__file__).parent / "examples" / "basics.ipynb", plot=False
         )
 
-    @staticmethod
     @pytest.fixture(scope="session", name="nb_vars_raw_state")
+    @staticmethod
     def variables_fixture_raw_state():
         return notebook_vars(
             file=Path(__file__).parent / "examples" / "raw_state.ipynb", plot=False
@@ -168,12 +168,11 @@ class TestExampleBasics:
     def test_raw_state_nb(nb_vars_raw_state):
         pass  # TODO
 
-    @staticmethod
     @pytest.mark.parametrize("var", ("s_max", "n_act"))
+    @staticmethod
     def test_monotonic_vars(nb_vars_basics, var):
         assert all(np.diff(nb_vars_basics[var])) > 0
 
-    @staticmethod
     @pytest.mark.parametrize(
         "var, index, value",
         (
@@ -183,15 +182,16 @@ class TestExampleBasics:
             ("n_act", -1, 78.5e7),
         ),
     )
+    @staticmethod
     def test_check_values(nb_vars_basics, var, index, value):
         np.testing.assert_approx_equal(nb_vars_basics[var][index], value, significant=5)
 
-    @staticmethod
     @pytest.mark.xfail(
         platform.system() == "Darwin" and platform.machine() == "x86_64",
         reason="GitHub workers performance seem to vary",
     )
     @pytest.mark.xfail("CI" not in os.environ, reason="Checking only on CI")
+    @staticmethod
     def test_no_regression_in_walltime(nb_vars_basics):
         assert nb_vars_basics["wall_time"] < 15 * SI.s
 
