@@ -14,7 +14,7 @@ used within tests, by default all computations are done on pure floats).
 import math
 from collections import namedtuple
 from importlib.metadata import PackageNotFoundError, version
-from typing import Iterable
+from typing import Iterable, Optional
 
 import numpy as np
 import pint
@@ -33,7 +33,8 @@ def parcel(
     sigma: float = 0.072,
     kappa: Iterable[float],
     meanr: Iterable[float],
-    n_tot: Iterable[float],
+    n_stp: Optional[Iterable[float]] = None,
+    n_vol: Optional[Iterable[float]] = None,
     gstdv: Iterable[float],
     MAC: float = 1,
     n_bins: float,
@@ -53,19 +54,34 @@ def parcel(
     stop_at_s_max: bool = False,
     method: str = "LSODA",
     rtol: float = 1e-4,
+    sampling: str = "quantile_sample",
 ):
-    """runs a simulation for the given parameters and returns a tuple of:
+    """
+    runs a simulation for the given parameters and returns a tuple of:
     - concentration of droplets with r_wet>r_crit at final timestep (in metre^{-3} @ STP);
     - relative humidity (saturation) profile during the ascent (1D float array);
     - wet radii (2D float array);
     - time coordinate (1D float array);
-    - activation status defined by r_w>r_c condition (2D Boolea array).
+    - activation status defined by r_w>r_c condition (2D Boolean array);
+    - temperature (1D float array).
+    - dry radii (1D float array)
+
+    parameters:
+    - n_stp: volume concentrations (per mode) at standard temperature and pressure (and RH=0)
+    - sampling: "quantile_sample" or "log_linear_sample" determines the sampling method
     """
-    assert len(kappa) == len(meanr) == len(n_tot) == len(gstdv)
-    assert all(np.asarray(kappa) == kappa[0])  # TODO
+    c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
+
+    assert n_stp is None or n_vol is None
+    if n_vol is not None:
+        p_v = RH * eqp.p_vs(c, T)
+        ρ_d = eqp.ρ_d(c, p - p_v, T)
+        ρ_v = eqp.ρ_v(c, p_v, T)
+        n_stp = tuple(n * c.ρ_stp / (ρ_d + ρ_v) for n in n_vol)
+
+    assert len(kappa) == len(meanr) == len(n_stp) == len(gstdv)
     assert MAC == 1  # TODO
 
-    c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
     _, ix, s = cfg_ccn(
         c,
         si,
@@ -76,29 +92,31 @@ def parcel(
         n_sd=n_bins,
         kappa=kappa,
         meanr=meanr,
-        n_tot=n_tot,
+        n_stp=n_stp,
         gstdv=gstdv,
         nt=nt,
         dt=dt or 1 * si.s,
         p=p,
+        sampling=sampling,
     )
     y0 = initial_condition(eqp, c, s, ix)
     sol = solve(
         c=c, s=s, ix=ix, y0=y0, stop_at_s_max=stop_at_s_max, method=method, rtol=rtol
     )
 
-    p_d = sol.y[ix.p_d] * si.Pa
+    p = sol.y[ix.p] * si.Pa
     T = sol.y[ix.T] * si.K
     r_w = eqp.r_w(c, x=sol.y[ix.x])
+    q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
     RH = eqp.RH(
-        q_v=s.q_t - eqp.q_l(c, s, r_w=r_w),
+        q_v=q_v,
         ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
-        ρ_d=eqp.ρ_d(c, p_d=p_d, T=T),
+        ρ_d=eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=T, q_v=q_v)) / (1 + q_v),
     )
-    act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :])
+    act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
     n_a = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
     time = sol.t * si.s
-    return n_a, RH, r_w, time, act
+    return n_a, RH, r_w, time, act, T, s.r_d
 
 
 def cfg_ccn(
@@ -113,14 +131,17 @@ def cfg_ccn(
     n_sd=44,
     meanr=(3.2e-8,),
     gstdv=(1.75,),
-    n_tot=(8e9,),
+    n_stp=(8e9,),
     kappa=(0.7,),
     nt=150,
     dt=1,
+    sampling=str("quantile_sample"),  # pylint: disable=missing-function-docstring
 ):
     """returns a tuple of (internally used): config dict, indices namedtuple
     and setup namedtuple; the default function arguments match the setup
     used in the GMD draft"""
+    s = [math.log(gstdv[m]) for m in range(len(n_stp))]
+    medianr = [SI.m * meanr[m] / math.exp((s[m] ** 2) / 2) for m in range(len(n_stp))]
     v_m3_stp = 1
     cfg = {
         "dist": tuple(
@@ -128,18 +149,24 @@ def cfg_ccn(
                 s := math.log(gstdv[m]),
                 scale=(meanr[m]) / math.exp((s**2) / 2),
             )
-            for m in range(len(n_tot))
+            for m in range(len(n_stp))
         ),
-        "norm": tuple(n_tot[m] * v_m3_stp for m in range(len(n_tot))),
+        "norm": tuple(n_stp[m] * v_m3_stp for m in range(len(n_stp))),
         "Δv_m3_stp": v_m3_stp,
         "n_sd": n_sd,
-        "κ": kappa[0],
     }
-    cfg["r_d"], cfg["ξ"] = quantile_sample(
-        dist=cfg["dist"],
-        n_sd=cfg["n_sd"],
-        norm=cfg["norm"],
-    )
+    if sampling == "quantile_sample":
+        cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
+            dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
+        )
+    elif sampling == "log_linear_sample":
+        cfg["r_d"], cfg["ξ"], cfg["κ"] = log_linear_sample(
+            dist=cfg["dist"],
+            n_sd=cfg["n_sd"],
+            norm=cfg["norm"],
+            kappa=kappa,
+            medianr=medianr,
+        )
     e = RH * eqp.p_vs(c, T * si.K)
     q_t = c.eps * e / (p * si.Pa - e)
     return (
@@ -149,7 +176,7 @@ def cfg_ccn(
             (
                 ix := {
                     "x": slice(0, cfg["n_sd"]),
-                    "p_d": cfg["n_sd"],
+                    "p": cfg["n_sd"],
                     "T": cfg["n_sd"] + 1,
                     "size": cfg["n_sd"] + 2,
                 }
@@ -159,7 +186,7 @@ def cfg_ccn(
             "Setup",
             (
                 s := {
-                    "p_d0": p * si.Pa - e,  # initial dry pres.
+                    "p_0": p * si.Pa,  # initial presure
                     "t_max": nt * dt * si.s,  # temporal extent
                     "q_t": q_t,  # total water
                     "w": w * si.m / si.s,  # updraft speed
@@ -175,7 +202,7 @@ def cfg_ccn(
     )
 
 
-def quantile_sample(*, dist, n_sd, norm):
+def quantile_sample(*, dist, n_sd, norm, kappa):
     """samples muti-mode lognormal size distribution on `n_sd` size sections
     with a uniform-in-multiplicity-per-mode layout, in which each mode is
     represented with `n_sd // len(dist)` super-particles"""
@@ -191,6 +218,39 @@ def quantile_sample(*, dist, n_sd, norm):
                 for m in range(n_modes)
             )
         ),
+        np.concatenate(tuple(np.full(n_per_mode, kappa[m]) for m in range(n_modes))),
+    )
+
+
+def log_linear_sample(dist, n_sd, norm, kappa, medianr):
+    """samples muti-mode lognormal size distribution on `n_sd` size sections
+    with a uniform-in-multiplicity-per-mode layout, in which each mode is
+    represented with `n_sd // len(dist)` super-particles"""
+    n_modes = len(dist)
+    n_per_mode = n_sd // n_modes
+    # assert n_per_mode * n_modes == n_sd
+    # q = (np.arange(n_per_mode) + 0.5) / n_per_mode
+
+    log_r_min = np.log10(min(medianr))
+    log_r_max = np.log10(max(medianr))
+    rs = np.concatenate(
+        tuple(np.logspace(log_r_min, log_r_max, num=n_per_mode) for _ in range(n_modes))
+    )
+    ksi = np.concatenate(
+        tuple(
+            [
+                0.5 * (b - a) * (dist[m].pdf(a) + dist[m].pdf(b))
+                for a, b in zip(rs[:-1], rs[1:])
+            ]
+            for m in range(n_modes)
+        )
+    )
+    print(rs)
+    assert sum(ksi) <= 1.01 * sum(norm)  # and sum(ksi) >= 0.98 * sum(norm)
+    return (
+        np.sqrt(rs[:-1] * rs[1:]),
+        ksi,
+        np.concatenate(tuple(np.full(n_per_mode, kappa[m]) for m in range(n_modes))),
     )
 
 
@@ -240,30 +300,43 @@ def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_
 
 def __ode_helper(y, e, c, s, ix):
     """common calculations for ODE solution"""
-    ρ_d = e.ρ_d(c, p_d=y[ix.p_d], T=y[ix.T])
-    ρ_vs = e.ρ_v(c, p_v=e.p_vs(c, T=y[ix.T]), T=y[ix.T])
+    assert np.isfinite(y).all()
     r_w = e.r_w(c, x=y[ix.x])
+    assert np.isfinite(r_w).all()
+    q_v = s.q_t - e.q_l(c, s, r_w=r_w)
+    print(r_w)
+    assert np.isfinite(r_w**3).all()
+    assert np.isfinite(q_v)
+    assert np.isfinite(y[ix.p])
+    assert np.isfinite(e.T_v(c, y[ix.T], q_v))
+
+    ρ = e.ρ_d(c, p_d=y[ix.p], T=e.T_v(c, y[ix.T], q_v))
+    assert np.isfinite(ρ)
+    ρ_vs = e.ρ_v(c, p_v=e.p_vs(c, T=y[ix.T]), T=y[ix.T])
+    assert np.isfinite(ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ / (1 + q_v), q_v=q_v)).all()
+    assert np.isfinite(ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ)).all()
+
     dr_w__dt = e.dr_w__dt(
         c,
         r_w=r_w,
-        ρ_v=ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ_d, q_v=s.q_t - e.q_l(c, s, r_w=r_w)),
-        ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T]),
+        ρ_v=ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ / (1 + q_v), q_v=q_v),
+        ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ),
     )
+    assert np.isfinite(dr_w__dt).all()
     dq_v__dt = e.dq_v__dt(c, s, r_w=r_w, dr_w__dt=dr_w__dt)
-    return ρ_d, ρ_vs, r_w, dr_w__dt, dq_v__dt
+    assert np.isfinite(dq_v__dt).all()
+    return ρ, ρ_vs, r_w, dr_w__dt, dq_v__dt
 
 
 eqp = namedtuple(
     "Eqs",
     (
         eqp := {
-            "RH_eq": lambda c, s, r_w, r_d, T: (r_w**3 - r_d**3)
-            / (r_w**3 - r_d**3 * (1 - s.κ))
+            "RH_eq": lambda c, s, r_w, r_d, T, κ: (r_w**3 - r_d**3)
+            / (r_w**3 - r_d**3 * (1 - κ))
             * np.exp(2 * s.σ_w / (c.R_v * T * c.ρ_w * r_w)),
-            "dp_d__dt": lambda c, p, ρ_d: -p.w * ρ_d * c.g,
-            "dT__dt": lambda c, dp_d__dt, dq_v__dt, ρ_d: (
-                dp_d__dt / ρ_d - dq_v__dt * c.l_v
-            )
+            "dp__dt": lambda c, p, ρ: -p.w * ρ * c.g,
+            "dT__dt": lambda c, dp__dt, dq_v__dt, ρ: (dp__dt / ρ - dq_v__dt * c.l_v)
             / c.c_pd,
             "dr_w__dt": lambda c, r_w, ρ_v, ρ_o: c.D_v / c.ρ_w * (ρ_v - ρ_o) / r_w,
             "x": lambda c, r_w: np.log(r_w / c.r_0),
@@ -280,10 +353,13 @@ eqp = namedtuple(
             * (s.ξ * r_w**2 @ dr_w__dt)
             / s.m_d
             * c.ρ_w,
-            "r_c": lambda c, s, r_d, T: (
-                3 * s.κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
+            "r_c": lambda c, s, r_d, T, κ: (
+                3 * κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
             )
             ** 0.5,
+            "T_v": lambda c, T, q_v: T
+            * (1 + q_v / c.eps)
+            / (1 + q_v),  # T*(1+0.61*q_v)
             "ode_helper": __ode_helper,
         }
     ).keys(),
@@ -292,22 +368,23 @@ eqp = namedtuple(
 
 def ode_rhs(_, y, dy__dt, e, c, s, ix):
     """ODE system right-hand-side following eq. (13) in Arabas & Shima 2017
-    (https://doi.org/10.5194/npg-24-535-2017)"""
-    ρ_d, _, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
-    dy__dt[ix.p_d] = e.dp_d__dt(c, s, ρ_d=ρ_d)
+    (https://doi.org/10.5194/npg-24-535-2017) but with full air density
+    instead of dry air density"""
+    print("AQQ", _)
+    ρ, _, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
+    dy__dt[ix.p] = e.dp__dt(c, s, ρ=ρ)
     dy__dt[ix.x] = dr_w__dt / e.dr_w__dx(r_w=r_w)
-    dy__dt[ix.T] = e.dT__dt(c, dp_d__dt=dy__dt[ix.p_d], dq_v__dt=dq_v__dt, ρ_d=ρ_d)
+    dy__dt[ix.T] = e.dT__dt(c, dp__dt=dy__dt[ix.p], dq_v__dt=dq_v__dt, ρ=ρ)
+    print(dy__dt)
     return dy__dt
 
 
 def stop_cond(_, y, __, e, c, s, ix):
     """returns the time derivative of RH, following eq. 7.22 in Rogers & Yau book;
     the value is used to detect maximal saturation stopping point"""
-    ρ_d, ρ_vs, __, ___, dq_v__dt = e.ode_helper(y, e, c, s, ix)
+    ρ, ρ_vs, __, ___, dq_v__dt = e.ode_helper(y, e, c, s, ix)
     q1 = (c.eps * c.l_v * c.g / c.R_d / c.c_pd / y[ix.T] - c.g / c.R_d) / y[ix.T]
-    q2 = ρ_d * (
-        1 / ρ_vs + c.eps * c.l_v**2 / y[ix.p_d] / y[ix.T] / c.c_pd
-    )  # TODO: rho vs. rho_d; p vs. pd
+    q2 = ρ * (1 / ρ_vs + c.eps * c.l_v**2 / y[ix.p] / y[ix.T] / c.c_pd)
     return q1 * s.w + q2 * dq_v__dt
 
 
@@ -319,19 +396,23 @@ def initial_condition(e, c, s, ix):
     cmn = {"c": c, "T": s.T_0}
     rh = e.RH(
         q_v=s.q_t,
-        ρ_d=e.ρ_d(p_d=s.p_d0, **cmn),
+        ρ_d=1
+        / (1 + s.q_t)
+        * e.ρ_d(
+            p_d=s.p_0, c=c, T=e.T_v(c, T=s.T_0, q_v=s.q_t)
+        ),  # NOTE ignoring water content of aerosol
         ρ_vs=e.ρ_v(p_v=e.p_vs(**cmn), **cmn),
     )
     cmn |= {"s": s}
     root = scipy_optimize_elementwise.find_root(
-        lambda x, r_d: rh - e.RH_eq(r_w=x, r_d=r_d, **cmn),
-        (s.r_d, e.r_c(r_d=s.r_d, **cmn)),
-        args=(s.r_d,),
+        lambda x, r_d, κ: rh - e.RH_eq(r_w=x, r_d=r_d, κ=κ, **cmn),
+        (s.r_d, e.r_c(r_d=s.r_d, κ=s.κ, **cmn)),
+        args=(s.r_d, s.κ),
     )
     assert all(root.success)
 
     y0 = np.empty(ix.size)
-    y0[ix.p_d] = s.p_d0
+    y0[ix.p] = s.p_0
     y0[ix.T] = s.T_0
     y0[ix.x] = e.x(c, r_w=root.x)
     return y0

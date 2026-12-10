@@ -1,5 +1,6 @@
 """Tests for use with pytest"""
 
+import inspect
 import os
 import platform
 from contextlib import nullcontext
@@ -46,14 +47,14 @@ def test_ode_rhs():
         _, ix, s = cfg_ccn(c, si)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p_d] *= si.Pa
+        y[ix.p] *= si.Pa
 
         # Act
         rhs = ode_rhs(None, y, [np.nan] * ix.size, eqp, c, s, ix)
 
         # Assert
         assert rhs[ix.T].check("[temperature] / [time]")
-        assert rhs[ix.p_d].check("[pressure] / [time]")
+        assert rhs[ix.p].check("[pressure] / [time]")
         assert all(x.check("1 / [time]") for x in rhs[ix.x])
 
 
@@ -65,7 +66,7 @@ def test_stop_cond():
         _, ix, s = cfg_ccn(c, si)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p_d] *= si.Pa
+        y[ix.p] *= si.Pa
 
         # Act
         drh_dt = stop_cond(None, y, [np.nan] * ix.size, eqp, c, s, ix)
@@ -84,7 +85,8 @@ def test_dimensional_analysis():
 
 
 def test_case_from_the_paper():
-    """repropoduces simulation from the GMD paper draft asserting on the final values"""
+    """reproduces simulation from the GMD paper draft asserting on the final values
+    (aim to serve as a regression test detecting inadvertent changes)"""
     c, si = constants()
     _, ix, s = cfg_ccn(c, si)
     y0 = initial_condition(eqp, c, s, ix)
@@ -94,35 +96,40 @@ def test_case_from_the_paper():
         c, si = constants()
         _, ix, s = cfg_ccn(c, si)
 
-        p_d = sol.y[ix.p_d] * si.Pa
+        p = sol.y[ix.p] * si.Pa
         temp = sol.y[ix.T] * si.K
         r_w = eqp.r_w(c, x=sol.y[ix.x])
+        q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
         rh = eqp.RH(
-            q_v=s.q_t - eqp.q_l(c, s, r_w=r_w),
+            q_v=q_v,
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=temp), T=temp),
-            ρ_d=eqp.ρ_d(c, p_d=p_d, T=temp),
+            ρ_d=eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=temp, q_v=q_v)) / (1 + q_v),
         )
-        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :])
+        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :], κ=s.κ[:, None])
 
         n_a = (r_w[:, -1] > r_c[:, -1]) @ s.ξ / s.m_d * c.ρ_stp
         err = np.amax(s.ξ) / s.m_d * c.ρ_stp
 
     # assert
-    assert f"{min(rh):.2g~}" == "0.91"
+    assert (
+        f"{min(rh):.2g~}"
+        == f"{inspect.signature(cfg_ccn).parameters["RH"].default:.2g}"
+    )
     assert f"{max(rh - 1):.2g~}" == "0.0016"
     assert f"{n_a.to(u := si.cm**-3):.4g~}" == "1091 / cm ** 3"
     assert f"{err.to(u):.3g~}" == "182 / cm ** 3"
 
 
 @pytest.mark.parametrize("stop_at_s_max", (True, False))
-def test_parcel(stop_at_s_max):
+@pytest.mark.parametrize("sampling", ("quantile_sample", "log_linear_sample"))
+def test_parcel(stop_at_s_max, sampling):
     """runs the parcel() interface with arbitrary parameters asserting on the
     returned values"""
-    n1_act, rh, _, _, _ = parcel(
+    n1_act, rh, _, _, _, _, _ = parcel(
         w=1,
         kappa=(0.8, 0.8),
         meanr=(3e-8, 3e-8),
-        n_tot=(0.5e9, 0.5e9),
+        n_stp=(0.5e9, 0.5e9),
         gstdv=(1.5, 1.5),
         n_bins=100,
         RH=0.99,
@@ -131,7 +138,7 @@ def test_parcel(stop_at_s_max):
         MAC=1,
         sigma=0.072,
         dt=2,
-        nt=100,
+        nt=150,
         R_d=287.0558,
         R_v=461.5,
         l_v=2500712,
@@ -140,7 +147,15 @@ def test_parcel(stop_at_s_max):
         rho_l=1,
         D_v=2.26e-05,
         stop_at_s_max=stop_at_s_max,
+        sampling=sampling,
     )
+    from matplotlib import (  # this is just temporary # pylint: disable=import-outside-toplevel
+        pyplot,
+    )
+
+    print(rh)
+    pyplot.plot(rh)
+    pyplot.show()
     np.testing.assert_approx_equal(max(rh), 1.002026)
     np.testing.assert_approx_equal(n1_act, 220e6)
 
