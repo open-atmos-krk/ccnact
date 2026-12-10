@@ -54,6 +54,7 @@ def parcel(
     stop_at_s_max: bool = False,
     method: str = "LSODA",
     rtol: float = 1e-4,
+    sampling: str = "quantile_sample",
 ):
     """
     runs a simulation for the given parameters and returns a tuple of:
@@ -67,6 +68,7 @@ def parcel(
 
     parameters:
     - n_stp: volume concentrations (per mode) at standard temperature and pressure (and RH=0)
+    - sampling: "quantile_sample" or "log_linear_sample" determines the sampling method
     """
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
 
@@ -95,6 +97,7 @@ def parcel(
         nt=nt,
         dt=dt or 1 * si.s,
         p=p,
+        sampling=sampling,
     )
     y0 = initial_condition(eqp, c, s, ix)
     sol = solve(
@@ -132,10 +135,13 @@ def cfg_ccn(
     kappa=(0.7,),
     nt=150,
     dt=1,
+    sampling=str("quantile_sample"),  # pylint: disable=missing-function-docstring
 ):
     """returns a tuple of (internally used): config dict, indices namedtuple
     and setup namedtuple; the default function arguments match the setup
     used in the GMD draft"""
+    s = [math.log(gstdv[m]) for m in range(len(n_stp))]
+    medianr = [SI.m * meanr[m] / math.exp((s[m] ** 2) / 2) for m in range(len(n_stp))]
     v_m3_stp = 1
     cfg = {
         "dist": tuple(
@@ -149,9 +155,18 @@ def cfg_ccn(
         "Δv_m3_stp": v_m3_stp,
         "n_sd": n_sd,
     }
-    cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
-        dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
-    )
+    if sampling == "quantile_sample":
+        cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
+            dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
+        )
+    elif sampling == "log_linear_sample":
+        cfg["r_d"], cfg["ξ"], cfg["κ"] = log_linear_sample(
+            dist=cfg["dist"],
+            n_sd=cfg["n_sd"],
+            norm=cfg["norm"],
+            kappa=kappa,
+            medianr=medianr,
+        )
     e = RH * eqp.p_vs(c, T * si.K)
     q_t = c.eps * e / (p * si.Pa - e)
     return (
@@ -207,6 +222,38 @@ def quantile_sample(*, dist, n_sd, norm, kappa):
     )
 
 
+def log_linear_sample(dist, n_sd, norm, kappa, medianr):
+    """samples muti-mode lognormal size distribution on `n_sd` size sections
+    with a uniform-in-multiplicity-per-mode layout, in which each mode is
+    represented with `n_sd // len(dist)` super-particles"""
+    n_modes = len(dist)
+    n_per_mode = n_sd // n_modes
+    # assert n_per_mode * n_modes == n_sd
+    # q = (np.arange(n_per_mode) + 0.5) / n_per_mode
+
+    log_r_min = np.log10(min(medianr))
+    log_r_max = np.log10(max(medianr))
+    rs = np.concatenate(
+        tuple(np.logspace(log_r_min, log_r_max, num=n_per_mode) for _ in range(n_modes))
+    )
+    ksi = np.concatenate(
+        tuple(
+            [
+                0.5 * (b - a) * (dist[m].pdf(a) + dist[m].pdf(b))
+                for a, b in zip(rs[:-1], rs[1:])
+            ]
+            for m in range(n_modes)
+        )
+    )
+    print(rs)
+    assert sum(ksi) <= 1.01 * sum(norm)  # and sum(ksi) >= 0.98 * sum(norm)
+    return (
+        np.sqrt(rs[:-1] * rs[1:]),
+        ksi,
+        np.concatenate(tuple(np.full(n_per_mode, kappa[m]) for m in range(n_modes))),
+    )
+
+
 def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_v=None):
     """returns a constants catalogue instantiated as a `nametuple` with default values
     optionally replaced with values from the arguments; if run under the
@@ -253,17 +300,31 @@ def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_
 
 def __ode_helper(y, e, c, s, ix):
     """common calculations for ODE solution"""
+    assert np.isfinite(y).all()
     r_w = e.r_w(c, x=y[ix.x])
+    assert np.isfinite(r_w).all()
     q_v = s.q_t - e.q_l(c, s, r_w=r_w)
+    print(r_w)
+    assert np.isfinite(r_w**3).all()
+    assert np.isfinite(q_v)
+    assert np.isfinite(y[ix.p])
+    assert np.isfinite(e.T_v(c, y[ix.T], q_v))
+
     ρ = e.ρ_d(c, p_d=y[ix.p], T=e.T_v(c, y[ix.T], q_v))
+    assert np.isfinite(ρ)
     ρ_vs = e.ρ_v(c, p_v=e.p_vs(c, T=y[ix.T]), T=y[ix.T])
+    assert np.isfinite(ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ / (1 + q_v), q_v=q_v)).all()
+    assert np.isfinite(ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ)).all()
+
     dr_w__dt = e.dr_w__dt(
         c,
         r_w=r_w,
         ρ_v=ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ / (1 + q_v), q_v=q_v),
         ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ),
     )
+    assert np.isfinite(dr_w__dt).all()
     dq_v__dt = e.dq_v__dt(c, s, r_w=r_w, dr_w__dt=dr_w__dt)
+    assert np.isfinite(dq_v__dt).all()
     return ρ, ρ_vs, r_w, dr_w__dt, dq_v__dt
 
 
@@ -309,10 +370,12 @@ def ode_rhs(_, y, dy__dt, e, c, s, ix):
     """ODE system right-hand-side following eq. (13) in Arabas & Shima 2017
     (https://doi.org/10.5194/npg-24-535-2017) but with full air density
     instead of dry air density"""
+    print("AQQ", _)
     ρ, _, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
     dy__dt[ix.p] = e.dp__dt(c, s, ρ=ρ)
     dy__dt[ix.x] = dr_w__dt / e.dr_w__dx(r_w=r_w)
     dy__dt[ix.T] = e.dT__dt(c, dp__dt=dy__dt[ix.p], dq_v__dt=dq_v__dt, ρ=ρ)
+    print(dy__dt)
     return dy__dt
 
 
@@ -333,7 +396,9 @@ def initial_condition(e, c, s, ix):
     cmn = {"c": c, "T": s.T_0}
     rh = e.RH(
         q_v=s.q_t,
-        ρ_d=e.ρ_d(
+        ρ_d=1
+        / (1 + s.q_t)
+        * e.ρ_d(
             p_d=s.p_0, c=c, T=e.T_v(c, T=s.T_0, q_v=s.q_t)
         ),  # NOTE ignoring water content of aerosol
         ρ_vs=e.ρ_v(p_v=e.p_vs(**cmn), **cmn),
