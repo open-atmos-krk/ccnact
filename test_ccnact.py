@@ -102,7 +102,7 @@ def test_case_from_the_paper():
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=temp), T=temp),
             ρ_d=eqp.ρ_d(c, p_d=p_d, T=temp),
         )
-        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :])
+        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :], κ=s.κ[:, None])
 
         n_a = (r_w[:, -1] > r_c[:, -1]) @ s.ξ / s.m_d * c.ρ_stp
         err = np.amax(s.ξ) / s.m_d * c.ρ_stp
