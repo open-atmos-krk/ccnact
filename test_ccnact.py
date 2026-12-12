@@ -115,7 +115,8 @@ def test_case_from_the_paper():
 
 
 @pytest.mark.parametrize("stop_at_s_max", (True, False))
-def test_parcel(stop_at_s_max):
+@pytest.mark.parametrize("sampling", ("quantile_sample", "log_linear_sample"))
+def test_parcel(stop_at_s_max, sampling):
     """runs the parcel() interface with arbitrary parameters asserting on the
     returned values"""
     n1_act, rh, _, _, _ = parcel(
@@ -131,7 +132,7 @@ def test_parcel(stop_at_s_max):
         MAC=1,
         sigma=0.072,
         dt=2,
-        nt=100,
+        nt=150,
         R_d=287.0558,
         R_v=461.5,
         l_v=2500712,
@@ -140,7 +141,15 @@ def test_parcel(stop_at_s_max):
         rho_l=1,
         D_v=2.26e-05,
         stop_at_s_max=stop_at_s_max,
+        sampling=sampling,
     )
+    from matplotlib import (  # this is just temporary # pylint: disable=import-outside-toplevel
+        pyplot,
+    )
+
+    print(rh)
+    pyplot.plot(rh)
+    pyplot.show()
     np.testing.assert_approx_equal(max(rh), 1.002026)
     np.testing.assert_approx_equal(n1_act, 220e6)
 
