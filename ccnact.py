@@ -98,7 +98,7 @@ def parcel(
     act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :])
     n_a = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
     time = sol.t * si.s
-    return n_a, RH, r_w, time, act
+    return n_a, RH, r_w, time, act, s.r_d
 
 
 def cfg_ccn(
