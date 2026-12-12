@@ -59,7 +59,8 @@ def parcel(
     - relative humidity (saturation) profile during the ascent (1D float array);
     - wet radii (2D float array);
     - time coordinate (1D float array);
-    - activation status defined by r_w>r_c condition (2D Boolea array).
+    - activation status defined by r_w>r_c condition (2D Boolean array)
+    - temperature (1D float array).
     """
     assert len(kappa) == len(meanr) == len(n_tot) == len(gstdv)
     assert all(np.asarray(kappa) == kappa[0])  # TODO
@@ -98,7 +99,7 @@ def parcel(
     act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :])
     n_a = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
     time = sol.t * si.s
-    return n_a, RH, r_w, time, act
+    return n_a, RH, r_w, time, act, T
 
 
 def cfg_ccn(
