@@ -122,7 +122,7 @@ def test_parcel(stop_at_s_max):
         w=1,
         kappa=(0.8, 0.8),
         meanr=(3e-8, 3e-8),
-        n_tot=(0.5e9, 0.5e9),
+        n_stp=(0.5e9, 0.5e9),
         gstdv=(1.5, 1.5),
         n_bins=100,
         RH=0.99,
