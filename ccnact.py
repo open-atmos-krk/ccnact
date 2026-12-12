@@ -95,7 +95,7 @@ def parcel(
         ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
         ρ_d=eqp.ρ_d(c, p_d=p_d, T=T),
     )
-    act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :])
+    act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
     n_a = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
     time = sol.t * si.s
     return n_a, RH, r_w, time, act
@@ -135,10 +135,8 @@ def cfg_ccn(
         "n_sd": n_sd,
         "κ": kappa[0],
     }
-    cfg["r_d"], cfg["ξ"] = quantile_sample(
-        dist=cfg["dist"],
-        n_sd=cfg["n_sd"],
-        norm=cfg["norm"],
+    cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
+        dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
     )
     e = RH * eqp.p_vs(c, T * si.K)
     q_t = c.eps * e / (p * si.Pa - e)
@@ -175,7 +173,7 @@ def cfg_ccn(
     )
 
 
-def quantile_sample(*, dist, n_sd, norm):
+def quantile_sample(*, dist, n_sd, norm, kappa):
     """samples muti-mode lognormal size distribution on `n_sd` size sections
     with a uniform-in-multiplicity-per-mode layout, in which each mode is
     represented with `n_sd // len(dist)` super-particles"""
@@ -191,12 +189,7 @@ def quantile_sample(*, dist, n_sd, norm):
                 for m in range(n_modes)
             )
         ),
-        np.concatenate(
-            tuple(
-                np.full(n_per_mode, kappa[m])
-                for m in range(n_modes)
-            )
-        )
+        np.concatenate(tuple(np.full(n_per_mode, kappa[m]) for m in range(n_modes))),
     )
 
 
@@ -253,7 +246,7 @@ def __ode_helper(y, e, c, s, ix):
         c,
         r_w=r_w,
         ρ_v=ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ_d, q_v=s.q_t - e.q_l(c, s, r_w=r_w)),
-        ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T]),
+        ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ),
     )
     dq_v__dt = e.dq_v__dt(c, s, r_w=r_w, dr_w__dt=dr_w__dt)
     return ρ_d, ρ_vs, r_w, dr_w__dt, dq_v__dt
@@ -263,8 +256,8 @@ eqp = namedtuple(
     "Eqs",
     (
         eqp := {
-            "RH_eq": lambda c, s, r_w, r_d, T: (r_w**3 - r_d**3)
-            / (r_w**3 - r_d**3 * (1 - s.κ))
+            "RH_eq": lambda c, s, r_w, r_d, T, κ: (r_w**3 - r_d**3)
+            / (r_w**3 - r_d**3 * (1 - κ))
             * np.exp(2 * s.σ_w / (c.R_v * T * c.ρ_w * r_w)),
             "dp_d__dt": lambda c, p, ρ_d: -p.w * ρ_d * c.g,
             "dT__dt": lambda c, dp_d__dt, dq_v__dt, ρ_d: (
@@ -286,8 +279,8 @@ eqp = namedtuple(
             * (s.ξ * r_w**2 @ dr_w__dt)
             / s.m_d
             * c.ρ_w,
-            "r_c": lambda c, s, r_d, T: (
-                3 * s.κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
+            "r_c": lambda c, s, r_d, T, κ: (
+                3 * κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
             )
             ** 0.5,
             "ode_helper": __ode_helper,
@@ -330,9 +323,9 @@ def initial_condition(e, c, s, ix):
     )
     cmn |= {"s": s}
     root = scipy_optimize_elementwise.find_root(
-        lambda x, r_d: rh - e.RH_eq(r_w=x, r_d=r_d, **cmn),
-        (s.r_d, e.r_c(r_d=s.r_d, **cmn)),
-        args=(s.r_d,),
+        lambda x, r_d, κ: rh - e.RH_eq(r_w=x, r_d=r_d, κ=κ, **cmn),
+        (s.r_d, e.r_c(r_d=s.r_d, κ=s.κ, **cmn)),
+        args=(s.r_d, s.κ),
     )
     assert all(root.success)
 
