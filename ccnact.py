@@ -14,7 +14,7 @@ used within tests, by default all computations are done on pure floats).
 import math
 from collections import namedtuple
 from importlib.metadata import PackageNotFoundError, version
-from typing import Iterable
+from typing import Iterable, Optional
 
 import numpy as np
 import pint
@@ -33,7 +33,8 @@ def parcel(
     sigma: float = 0.072,
     kappa: Iterable[float],
     meanr: Iterable[float],
-    n_tot: Iterable[float],
+    n_stp: Optional[Iterable[float]] = None,
+    n_vol: Optional[Iterable[float]] = None,
     gstdv: Iterable[float],
     MAC: float = 1,
     n_bins: float,
@@ -54,15 +55,27 @@ def parcel(
     method: str = "LSODA",
     rtol: float = 1e-4,
 ):
-    """runs a simulation for the given parameters and returns a tuple of:
+    """
+    runs a simulation for the given parameters and returns a tuple of:
     - concentration of droplets with r_wet>r_crit at final timestep (in metre^{-3} @ STP);
     - relative humidity (saturation) profile during the ascent (1D float array);
     - wet radii (2D float array);
     - time coordinate (1D float array);
     - activation status defined by r_w>r_c condition (2D Boolea array).
+
+    parameters:
+    - n_stp: volume concentration (per mode) at standard temperature and pressure (and RH=0)
     """
-    assert len(kappa) == len(meanr) == len(n_tot) == len(gstdv)
-    assert all(np.asarray(kappa) == kappa[0])  # TODO
+    c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
+
+    assert n_stp is None or n_vol is None
+    if n_vol is not None:
+        p_v = RH * eqp.p_vs(c, T)
+        ρ_d = eqp.ρ_d(c, p - p_v, T)
+        ρ_v = eqp.ρ_v(c, p_v, T)
+        n_stp = tuple(n * c.ρ_stp / (ρ_d + ρ_v) for n in n_vol)
+
+    assert len(kappa) == len(meanr) == len(n_stp) == len(gstdv)
     assert MAC == 1  # TODO
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
@@ -76,7 +89,7 @@ def parcel(
         n_sd=n_bins,
         kappa=kappa,
         meanr=meanr,
-        n_tot=n_tot,
+        n_stp=n_stp,
         gstdv=gstdv,
         nt=nt,
         dt=dt or 1 * si.s,
@@ -113,7 +126,7 @@ def cfg_ccn(
     n_sd=44,
     meanr=(3.2e-8,),
     gstdv=(1.75,),
-    n_tot=(8e9,),
+    n_stp=(8e9,),
     kappa=(0.7,),
     nt=150,
     dt=1,
@@ -128,9 +141,9 @@ def cfg_ccn(
                 s := math.log(gstdv[m]),
                 scale=(meanr[m]) / math.exp((s**2) / 2),
             )
-            for m in range(len(n_tot))
+            for m in range(len(n_stp))
         ),
-        "norm": tuple(n_tot[m] * v_m3_stp for m in range(len(n_tot))),
+        "norm": tuple(n_stp[m] * v_m3_stp for m in range(len(n_stp))),
         "Δv_m3_stp": v_m3_stp,
         "n_sd": n_sd,
         "κ": kappa[0],
