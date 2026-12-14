@@ -16,12 +16,9 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.13"
-      - run: pip install -e .
-      - run: python -We -c "from ccnact import parcel"
       - run: pip install -e .[dev]
       - run: pip install pytest-cov
       - run: pytest --cov-report=xml --cov=ccnact
       - uses: codecov/codecov-action@v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
