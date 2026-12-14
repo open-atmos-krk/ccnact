@@ -24,7 +24,7 @@ repos:
       - id: debug-statements
 
   - repo: https://github.com/pylint-dev/pylint
-    rev: v4.1.3
+    rev: v4.1.4
     hooks:
       - id: pylint
         language: system
@@ -35,7 +35,7 @@ repos:
           ]
 
   - repo: https://github.com/nbQA-dev/nbQA
-    rev: 1.9.1
+    rev: 1.10.0
     hooks:
      - id: nbqa-black
        additional_dependencies: [black==26.10.1]
@@ -44,5 +44,5 @@ repos:
      - id: nbqa-isort
        additional_dependencies: [isort==9.0.2]
      - id: nbqa-pylint
-       additional_dependencies: [pylint==4.1.3]
+       additional_dependencies: [pylint==4.1.5]
        args: ["--disable=missing-module-docstring,import-error,wrong-import-position"]
