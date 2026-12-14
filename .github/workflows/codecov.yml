@@ -12,7 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
           fetch-depth: 0
       - uses: actions/setup-python@v7.1.0
         with:
@@ -21,6 +20,7 @@ jobs:
       - run: python -We -c "from ccnact import parcel"
       - run: pip install -e .[dev]
       - run: pip install pytest-cov
+      - run: pytest
       - run: pytest --cov-report=xml --cov=ccnact.py
       - uses: codecov/codecov-action@v7.1.1
         with:
