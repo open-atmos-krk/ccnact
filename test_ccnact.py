@@ -118,15 +118,17 @@ def test_case_from_the_paper():
 def test_parcel(stop_at_s_max):
     """runs the parcel() interface with arbitrary parameters asserting on the
     returned values"""
-    n1_act, rh, _, _, _, _ = parcel(
+    output = parcel(
+        output_RH=True,
+        output_n_act_stp=True,
         w=1,
         kappa=(0.8, 0.8),
         meanr=(3e-8, 3e-8),
-        n_tot=(0.5e9, 0.5e9),
+        n_stp=(0.5e9, 0.5e9),
         gstdv=(1.5, 1.5),
         n_bins=100,
         RH=0.99,
-        T=300,
+        T=300 * SI.K,
         p=1e5,
         MAC=1,
         sigma=0.072,
@@ -141,8 +143,74 @@ def test_parcel(stop_at_s_max):
         D_v=2.26e-05,
         stop_at_s_max=stop_at_s_max,
     )
-    np.testing.assert_approx_equal(max(rh), 1.002026)
-    np.testing.assert_approx_equal(n1_act, 220e6)
+    np.testing.assert_approx_equal(actual=max(output.RH), desired=1.002026)
+    np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
+
+
+def test_stp_vs_vol_conv():
+    """
+    Checks if n_stp and n_vol alternative ways of specifying concentration
+    return the same values
+    """
+    # arrange
+    common_args = {
+        "w": 1 * SI.m / SI.s,
+        "kappa": (0.8,),
+        "meanr": (30 * SI.nm,),
+        "gstdv": (1.5,),
+        "n_bins": 100,
+        "RH": 0,
+        "T": 300 * SI.K,
+        "p": 1000 * SI.hPa,
+        "nt": 0,
+        "R_d": 287.0 * SI.J / SI.K / SI.kg,
+    }
+    pressure_stp = 1013.25 * SI.hPa
+    temperature_stp = (273.15 + 15) * SI.K
+    rho_stp = pressure_stp / temperature_stp / common_args["R_d"]
+
+    rho = common_args["p"] / common_args["R_d"] / common_args["T"]
+
+    n_vol = 100 / SI.cm**3
+    n_stp = n_vol * rho_stp / rho
+
+    # act
+    vol1 = parcel(**common_args, n_vol=(n_vol,), output_n_aer_stp=True).n_aer_stp
+    vol2 = parcel(**common_args, n_stp=(n_stp,), output_n_aer_stp=True).n_aer_stp
+
+    # assert
+    np.testing.assert_approx_equal(vol1, vol2, significant=7)
+    np.testing.assert_approx_equal(vol1, n_stp, significant=7)
+
+
+def test_temperature():
+    """
+    Checks if temperature array returned by simulation, after zero time steps,
+    contains two values (initial and final) equal to initially passed temperature
+    """
+
+    # Arrange
+    initial_temperature = 273.15 * SI.K
+
+    # Act
+    output = parcel(
+        output_temperature=True,
+        w=1 * SI.m / SI.s,
+        kappa=(0.8,),
+        meanr=(30 * SI.nm,),
+        n_stp=(0.5e9 / SI.cm**3,),
+        gstdv=(1.5,),
+        n_bins=100,
+        RH=0,
+        T=initial_temperature,
+        p=1000 * SI.hPa,
+        nt=0,
+        R_d=287.0 * SI.J / SI.K / SI.kg,
+    )
+
+    # assert
+    assert len(output.T) == 2
+    assert output.T[0] == output.T[1] == initial_temperature
 
 
 class TestExampleBasics:
