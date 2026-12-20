@@ -253,7 +253,6 @@ def test_radii_output(basic_arguments, basic_1run_args, helper_args):
 
     # Act
     output = parcel(
-        output_wet_radii=True,
         output_dry_radii=True,
         **basic_arguments,
         **basic_1run_args,
@@ -261,8 +260,8 @@ def test_radii_output(basic_arguments, basic_1run_args, helper_args):
     )
 
     # assert
-    assert len(output.dry_radii) == len(output.wet_radii) == basic_arguments["n_bins"]
-    assert np.testing.assert_array_equal(output.wet_radii[0], r_d_init[0])
+    assert len(output.dry_radii) == len(r_d_init) == basic_arguments["n_bins"]
+    np.testing.assert_array_equal(output.dry_radii, r_d_init)
 
 
 def test_temperature(basic_arguments, basic_1run_args, helper_args):
