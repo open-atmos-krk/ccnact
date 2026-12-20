@@ -1,5 +1,6 @@
 """Tests for use with pytest"""
 
+import math
 import os
 import platform
 from contextlib import nullcontext
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import scipy
 from open_atmos_jupyter_utils import notebook_vars
 
 from ccnact import (
@@ -22,7 +24,58 @@ from ccnact import (
     stop_cond,
 )
 
-# pylint: disable=non-ascii-name,fixme
+# pylint: disable=non-ascii-name,fixme,redefined-outer-name
+
+
+@pytest.fixture
+def basic_arguments():
+    """
+    Returns a dictionary of arguments that are the same for all tests
+    """
+    return {
+        "w": 1 * SI.m / SI.s,
+        "p": 1000 * SI.hPa,
+        "R_d": 287.0 * SI.J / SI.K / SI.kg,
+        "n_bins": 100,
+    }
+
+
+@pytest.fixture
+def basic_1run_args():
+    """
+    Returns a dictionary of arguments that are the same for all 1 run tests
+    """
+    return {
+        "kappa": (0.8,),
+        "meanr": (30 * SI.nm,),
+        "gstdv": (1.5,),
+    }
+
+
+@pytest.fixture
+def basic_2runs_args():
+    """
+    Returns a dictionary of arguments that are the same for all 2-run tests
+    """
+    return {
+        "kappa": (0.8, 0.8),
+        "meanr": (3e-8, 3e-8),
+        "n_stp": (0.5e9, 0.5e9),
+        "gstdv": (1.5, 1.5),
+    }
+
+
+@pytest.fixture
+def helper_args():
+    """
+    Returns a dictionary of values that vary for one test, but stay the same for others
+    """
+    return {
+        "n_stp": (0.5e9,),
+        "T": 300 * SI.K,
+        "RH": 0.0,
+        "nt": 0,
+    }
 
 
 @pytest.mark.parametrize(
@@ -115,26 +168,20 @@ def test_case_from_the_paper():
 
 
 @pytest.mark.parametrize("stop_at_s_max", (True, False))
-def test_parcel(stop_at_s_max):
+def test_parcel(stop_at_s_max, basic_arguments, basic_2runs_args):
     """runs the parcel() interface with arbitrary parameters asserting on the
     returned values"""
     output = parcel(
         output_RH=True,
         output_n_act_stp=True,
-        w=1,
-        kappa=(0.8, 0.8),
-        meanr=(3e-8, 3e-8),
-        n_stp=(0.5e9, 0.5e9),
-        gstdv=(1.5, 1.5),
-        n_bins=100,
+        **basic_arguments,
+        **basic_2runs_args,
         RH=0.99,
         T=300 * SI.K,
-        p=1e5,
         MAC=1,
         sigma=0.072,
         dt=2,
         nt=100,
-        R_d=287.0558,
         R_v=461.5,
         l_v=2500712,
         g=9.80665,
@@ -147,67 +194,78 @@ def test_parcel(stop_at_s_max):
     np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
 
 
-def test_stp_vs_vol_conv():
+def test_stp_vs_vol_conv(basic_arguments, basic_1run_args, helper_args):
     """
     Checks if n_stp and n_vol alternative ways of specifying concentration
     return the same values
     """
     # arrange
-    common_args = {
-        "w": 1 * SI.m / SI.s,
-        "kappa": (0.8,),
-        "meanr": (30 * SI.nm,),
-        "gstdv": (1.5,),
-        "n_bins": 100,
-        "RH": 0,
-        "T": 300 * SI.K,
-        "p": 1000 * SI.hPa,
-        "nt": 0,
-        "R_d": 287.0 * SI.J / SI.K / SI.kg,
+    args = {
+        "T": helper_args["T"],
+        "RH": helper_args["RH"],
+        "nt": helper_args["nt"],
     }
     pressure_stp = 1013.25 * SI.hPa
     temperature_stp = (273.15 + 15) * SI.K
-    rho_stp = pressure_stp / temperature_stp / common_args["R_d"]
+    rho_stp = pressure_stp / temperature_stp / basic_arguments["R_d"]
 
-    rho = common_args["p"] / common_args["R_d"] / common_args["T"]
+    rho = basic_arguments["p"] / basic_arguments["R_d"] / helper_args["T"]
 
     n_vol = 100 / SI.cm**3
     n_stp = n_vol * rho_stp / rho
 
     # act
-    vol1 = parcel(**common_args, n_vol=(n_vol,), output_n_aer_stp=True).n_aer_stp
-    vol2 = parcel(**common_args, n_stp=(n_stp,), output_n_aer_stp=True).n_aer_stp
+    vol1 = parcel(
+        **basic_arguments,
+        **basic_1run_args,
+        **args,
+        n_vol=(n_vol,),
+        output_n_aer_stp=True,
+    ).n_aer_stp
+    vol2 = parcel(
+        **basic_arguments,
+        **basic_1run_args,
+        **args,
+        n_stp=(n_stp,),
+        output_n_aer_stp=True,
+    ).n_aer_stp
 
     # assert
     np.testing.assert_approx_equal(vol1, vol2, significant=7)
     np.testing.assert_approx_equal(vol1, n_stp, significant=7)
 
 
-def test_radii_output():
+def test_radii_output(basic_arguments, basic_1run_args, helper_args):
     """Testing wet and dry radii output"""
 
     # arrange
+    dist = tuple(
+        scipy.stats.lognorm(
+            s := math.log(basic_1run_args["gstdv"][m]),
+            scale=(basic_1run_args["meanr"][m]) / math.exp((s**2) / 2),
+        )
+        for m in range(len(helper_args["n_stp"]))
+    )
+    n_modes = len(dist)
+    n_per_mode = basic_arguments["n_bins"] // n_modes
+    q = (np.arange(n_per_mode) + 0.5) / n_per_mode
+    r_d_init = np.concatenate(tuple(dist[m].ppf(q) for m in range(n_modes)))
+
+    # Act
     output = parcel(
         output_wet_radii=True,
         output_dry_radii=True,
-        w=1 * SI.m / SI.s,
-        kappa=(0.8,),
-        meanr=(30 * SI.nm,),
-        n_stp=(0.5e9 / SI.cm**3,),
-        gstdv=(1.5,),
-        n_bins=100,
-        RH=0,
-        T=273.15 * SI.K,
-        p=1000 * SI.hPa,
-        nt=0,
-        R_d=287.0 * SI.J / SI.K / SI.kg,
+        **basic_arguments,
+        **basic_1run_args,
+        **helper_args,
     )
-    # act
+
     # assert
-    assert len(output.dry_radii) == len(output.wet_radii) == 100
+    assert len(output.dry_radii) == len(output.wet_radii) == basic_arguments["n_bins"]
+    assert np.testing.assert_array_equal(output.wet_radii[0], r_d_init[0])
 
 
-def test_temperature():
+def test_temperature(basic_arguments, basic_1run_args, helper_args):
     """
     Checks if temperature array returned by simulation, after zero time steps,
     contains two values (initial and final) equal to initially passed temperature
@@ -216,20 +274,19 @@ def test_temperature():
     # Arrange
     initial_temperature = 273.15 * SI.K
 
+    args = {
+        "n_stp": helper_args["n_stp"],
+        "RH": helper_args["RH"],
+        "nt": helper_args["nt"],
+    }
+
     # Act
     output = parcel(
         output_temperature=True,
-        w=1 * SI.m / SI.s,
-        kappa=(0.8,),
-        meanr=(30 * SI.nm,),
-        n_stp=(0.5e9 / SI.cm**3,),
-        gstdv=(1.5,),
-        n_bins=100,
-        RH=0,
+        **basic_arguments,
+        **basic_1run_args,
+        **args,
         T=initial_temperature,
-        p=1000 * SI.hPa,
-        nt=0,
-        R_d=287.0 * SI.J / SI.K / SI.kg,
     )
 
     # assert
