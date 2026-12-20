@@ -183,6 +183,30 @@ def test_stp_vs_vol_conv():
     np.testing.assert_approx_equal(vol1, n_stp, significant=7)
 
 
+def test_radii_output():
+    """Testing wet and dry radii output"""
+
+    # arrange
+    output = parcel(
+        output_wet_radii=True,
+        output_dry_radii=True,
+        w=1 * SI.m / SI.s,
+        kappa=(0.8,),
+        meanr=(30 * SI.nm,),
+        n_stp=(0.5e9 / SI.cm**3,),
+        gstdv=(1.5,),
+        n_bins=100,
+        RH=0,
+        T=273.15 * SI.K,
+        p=1000 * SI.hPa,
+        nt=0,
+        R_d=287.0 * SI.J / SI.K / SI.kg,
+    )
+    # act
+    # assert
+    assert len(output.dry_radii) == len(output.wet_radii) == 100
+
+
 def test_temperature():
     """
     Checks if temperature array returned by simulation, after zero time steps,
