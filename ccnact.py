@@ -73,7 +73,7 @@ def parcel(
     - if `output_RH` is True: relative humidity (saturation)
         profile during the ascent (1D float array);
     - if `output_wet_radii` is True: wet radii (2D float array);
-    - if `output_dry_radii` is True: dry radii (constants);
+    - if `output_dry_radii` is True: dry radii (1D float array constant throughout the simulation);
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);

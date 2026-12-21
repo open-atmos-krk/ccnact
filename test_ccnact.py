@@ -30,7 +30,7 @@ from ccnact import (
 @pytest.fixture
 def basic_arguments():
     """
-    Returns a dictionary of arguments that are the same for all tests
+    Returns a dictionary of valid values for selected essential arguments
     """
     return {
         "w": 1 * SI.m / SI.s,
@@ -41,9 +41,9 @@ def basic_arguments():
 
 
 @pytest.fixture
-def basic_1run_args():
+def basic_1mode_args():
     """
-    Returns a dictionary of arguments that are the same for all 1 run tests
+    Returns a dictionary of arguments that are the same for example 1 run tests
     """
     return {
         "kappa": (0.8,),
@@ -53,14 +53,29 @@ def basic_1run_args():
 
 
 @pytest.fixture
-def basic_2runs_args():
+def n_stp_1mode():
+    """Returns n_stp for single mode"""
+    return {
+        "n_stp": (0.5e9,),
+    }
+
+
+@pytest.fixture
+def n_stp_2modes():
+    """Returns n_stp for two modes"""
+    return {
+        "n_stp": (0.5e9, 0.5e9),
+    }
+
+
+@pytest.fixture
+def basic_2modes_args():
     """
-    Returns a dictionary of arguments that are the same for all 2-run tests
+    Returns a dictionary of arguments that are the same example all 2-run tests
     """
     return {
         "kappa": (0.8, 0.8),
         "meanr": (3e-8, 3e-8),
-        "n_stp": (0.5e9, 0.5e9),
         "gstdv": (1.5, 1.5),
     }
 
@@ -71,7 +86,6 @@ def helper_args():
     Returns a dictionary of values that vary for one test, but stay the same for others
     """
     return {
-        "n_stp": (0.5e9,),
         "T": 300 * SI.K,
         "RH": 0.0,
         "nt": 0,
@@ -137,7 +151,7 @@ def test_dimensional_analysis():
 
 
 def test_case_from_the_paper():
-    """repropoduces simulation from the GMD paper draft asserting on the final values"""
+    """reproduces simulation from the GMD paper draft asserting on the final values"""
     c, si = constants()
     _, ix, s = cfg_ccn(c, si)
     y0 = initial_condition(eqp, c, s, ix)
@@ -168,14 +182,15 @@ def test_case_from_the_paper():
 
 
 @pytest.mark.parametrize("stop_at_s_max", (True, False))
-def test_parcel(stop_at_s_max, basic_arguments, basic_2runs_args):
-    """runs the parcel() interface with arbitrary parameters asserting on the
+def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes):
+    """runs the parcel() function with arbitrary parameters asserting on the
     returned values"""
     output = parcel(
         output_RH=True,
         output_n_act_stp=True,
         **basic_arguments,
-        **basic_2runs_args,
+        **basic_2modes_args,
+        **n_stp_2modes,
         RH=0.99,
         T=300 * SI.K,
         MAC=1,
@@ -194,7 +209,7 @@ def test_parcel(stop_at_s_max, basic_arguments, basic_2runs_args):
     np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
 
 
-def test_stp_vs_vol_conv(basic_arguments, basic_1run_args, helper_args):
+def test_stp_vs_vol_conv(basic_arguments, basic_1mode_args, helper_args):
     """
     Checks if n_stp and n_vol alternative ways of specifying concentration
     return the same values
@@ -217,14 +232,14 @@ def test_stp_vs_vol_conv(basic_arguments, basic_1run_args, helper_args):
     # act
     vol1 = parcel(
         **basic_arguments,
-        **basic_1run_args,
+        **basic_1mode_args,
         **args,
         n_vol=(n_vol,),
         output_n_aer_stp=True,
     ).n_aer_stp
     vol2 = parcel(
         **basic_arguments,
-        **basic_1run_args,
+        **basic_1mode_args,
         **args,
         n_stp=(n_stp,),
         output_n_aer_stp=True,
@@ -235,27 +250,30 @@ def test_stp_vs_vol_conv(basic_arguments, basic_1run_args, helper_args):
     np.testing.assert_approx_equal(vol1, n_stp, significant=7)
 
 
-def test_radii_output(basic_arguments, basic_1run_args, helper_args):
-    """Testing wet and dry radii output"""
+def test_dry_radii_output_and_quantile_sampling_logic(
+    basic_arguments, basic_1mode_args, helper_args, n_stp_1mode
+):
+    """Testing dry radii output"""
 
     # arrange
     dist = tuple(
         scipy.stats.lognorm(
-            s := math.log(basic_1run_args["gstdv"][m]),
-            scale=(basic_1run_args["meanr"][m]) / math.exp((s**2) / 2),
+            s := math.log(basic_1mode_args["gstdv"][m]),
+            scale=(basic_1mode_args["meanr"][m]) / math.exp((s**2) / 2),
         )
-        for m in range(len(helper_args["n_stp"]))
+        for m in range(len(n_stp_1mode["n_stp"]))
     )
     n_modes = len(dist)
     n_per_mode = basic_arguments["n_bins"] // n_modes
     q = (np.arange(n_per_mode) + 0.5) / n_per_mode
     r_d_init = np.concatenate(tuple(dist[m].ppf(q) for m in range(n_modes)))
 
-    # Act
+    # act
     output = parcel(
         output_dry_radii=True,
         **basic_arguments,
-        **basic_1run_args,
+        **basic_1mode_args,
+        **n_stp_1mode,
         **helper_args,
     )
 
@@ -264,7 +282,7 @@ def test_radii_output(basic_arguments, basic_1run_args, helper_args):
     np.testing.assert_array_equal(output.dry_radii, r_d_init)
 
 
-def test_temperature(basic_arguments, basic_1run_args, helper_args):
+def test_temperature(basic_arguments, basic_1mode_args, helper_args, n_stp_1mode):
     """
     Checks if temperature array returned by simulation, after zero time steps,
     contains two values (initial and final) equal to initially passed temperature
@@ -274,7 +292,7 @@ def test_temperature(basic_arguments, basic_1run_args, helper_args):
     initial_temperature = 273.15 * SI.K
 
     args = {
-        "n_stp": helper_args["n_stp"],
+        **n_stp_1mode,
         "RH": helper_args["RH"],
         "nt": helper_args["nt"],
     }
@@ -283,7 +301,7 @@ def test_temperature(basic_arguments, basic_1run_args, helper_args):
     output = parcel(
         output_temperature=True,
         **basic_arguments,
-        **basic_1run_args,
+        **basic_1mode_args,
         **args,
         T=initial_temperature,
     )
