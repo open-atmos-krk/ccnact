@@ -8,8 +8,7 @@ paper draft. Dependencies are: NumPy, SciPy, pytest and Pint (which is de-facto 
 used within tests, by default all computations are done on pure floats).
 """
 
-# pylint: disable=non-ascii-name,fixme,no-member,import-error,global-statement
-# pylint: disable=too-many-arguments,too-many-locals,too-many-positional-arguments
+# pylint: disable=no-member,global-statement,too-many-arguments,too-many-locals,too-many-positional-arguments
 
 import math
 from collections import namedtuple
@@ -60,6 +59,7 @@ def parcel(
     output_act_flag=False,
     output_RH=False,
     output_wet_radii=False,
+    output_dry_radii=False,
     output_temperature=False,
 ):
     """
@@ -72,6 +72,7 @@ def parcel(
     - if `output_RH` is True: relative humidity (saturation)
         profile during the ascent (1D float array);
     - if `output_wet_radii` is True: wet radii (2D float array);
+    - if `output_dry_radii` is True: dry radii (1D float array, constant throughout the simulation);
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);
@@ -97,7 +98,6 @@ def parcel(
     assert len(kappa) == len(meanr) == len(n_stp) == len(gstdv)
     assert MAC == 1  # TODO
 
-    c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
     _, ix, s = cfg_ccn(
         c,
         si,
@@ -126,6 +126,8 @@ def parcel(
         output["T"] = T
     if output_wet_radii:
         output["wet_radii"] = r_w
+    if output_dry_radii:
+        output["dry_radii"] = s.r_d
     if output_RH:
         p_d = sol.y[ix.p_d] * si.Pa
         output["RH"] = eqp.RH(
