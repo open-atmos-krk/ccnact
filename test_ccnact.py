@@ -1,5 +1,6 @@
 """Tests for use with pytest"""
 
+import math
 import os
 import platform
 from contextlib import nullcontext
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import scipy
 from open_atmos_jupyter_utils import notebook_vars
 
 from ccnact import (
@@ -18,11 +20,10 @@ from ccnact import (
     initial_condition,
     ode_rhs,
     parcel,
+    quantile_sample,
     solve,
     stop_cond,
 )
-
-# pylint: disable=non-ascii-name,fixme
 
 
 @pytest.mark.parametrize(
@@ -84,7 +85,7 @@ def test_dimensional_analysis():
 
 
 def test_case_from_the_paper():
-    """repropoduces simulation from the GMD paper draft asserting on the final values"""
+    """reproduces simulation from the GMD paper draft asserting on the final values"""
     c, si = constants()
     _, ix, s = cfg_ccn(c, si)
     y0 = initial_condition(eqp, c, s, ix)
@@ -115,24 +116,21 @@ def test_case_from_the_paper():
 
 
 @pytest.mark.parametrize("stop_at_s_max", (True, False))
-def test_parcel(stop_at_s_max):
-    """runs the parcel() interface with arbitrary parameters asserting on the
+def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes):
+    """runs the parcel() function with arbitrary parameters asserting on the
     returned values"""
-    n1_act, rh, _, _, _ = parcel(
-        w=1,
-        kappa=(0.8, 0.8),
-        meanr=(3e-8, 3e-8),
-        n_tot=(0.5e9, 0.5e9),
-        gstdv=(1.5, 1.5),
-        n_bins=100,
+    output = parcel(
+        output_RH=True,
+        output_n_act_stp=True,
+        **basic_arguments,
+        **basic_2modes_args,
+        **n_stp_2modes,
         RH=0.99,
-        T=300,
-        p=1e5,
+        T=300 * SI.K,
         MAC=1,
         sigma=0.072,
         dt=2,
         nt=100,
-        R_d=287.0558,
         R_v=461.5,
         l_v=2500712,
         g=9.80665,
@@ -141,8 +139,143 @@ def test_parcel(stop_at_s_max):
         D_v=2.26e-05,
         stop_at_s_max=stop_at_s_max,
     )
-    np.testing.assert_approx_equal(max(rh), 1.002026)
-    np.testing.assert_approx_equal(n1_act, 220e6)
+    np.testing.assert_approx_equal(actual=max(output.RH), desired=1.002026)
+    np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
+
+
+def test_stp_vs_vol_conv(basic_arguments, basic_1mode_args, helper_args):
+    """
+    Checks if n_stp and n_vol alternative ways of specifying concentration
+    return the same values
+    """
+    # arrange
+    args = {**helper_args, "R_d": 287.0 * SI.J / SI.K / SI.kg}
+    pressure_stp = 1013.25 * SI.hPa
+    temperature_stp = (273.15 + 15) * SI.K
+    rho_stp = pressure_stp / temperature_stp / args["R_d"]
+
+    rho = basic_arguments["p"] / args["R_d"] / helper_args["T"]
+
+    n_vol = 100 / SI.cm**3
+    n_stp = n_vol * rho_stp / rho
+
+    # act
+    vol1 = parcel(
+        **basic_arguments,
+        **basic_1mode_args,
+        **args,
+        n_vol=(n_vol,),
+        output_n_aer_stp=True,
+    ).n_aer_stp
+    vol2 = parcel(
+        **basic_arguments,
+        **basic_1mode_args,
+        **args,
+        n_stp=(n_stp,),
+        output_n_aer_stp=True,
+    ).n_aer_stp
+
+    # assert
+    np.testing.assert_approx_equal(vol1, vol2, significant=7)
+    np.testing.assert_approx_equal(vol1, n_stp, significant=7)
+
+
+def test_dry_radii_output_and_quantile_sampling_logic(
+    basic_arguments, basic_1mode_args, helper_args, n_stp_1mode
+):
+    """Testing dry radii output"""
+
+    # arrange
+    dist = tuple(
+        scipy.stats.lognorm(
+            s := math.log(basic_1mode_args["gstdv"][m]),
+            scale=(basic_1mode_args["meanr"][m]) / math.exp((s**2) / 2),
+        )
+        for m in range(len(n_stp_1mode["n_stp"]))
+    )
+    n_modes = len(dist)
+    n_per_mode = basic_arguments["n_bins"] // n_modes
+    q = (np.arange(n_per_mode) + 0.5) / n_per_mode
+    r_d_init = np.concatenate(tuple(dist[m].ppf(q) for m in range(n_modes)))
+
+    # act
+    output = parcel(
+        output_dry_radii=True,
+        **basic_arguments,
+        **basic_1mode_args,
+        **n_stp_1mode,
+        **helper_args,
+    )
+
+    # assert
+    assert len(output.dry_radii) == len(r_d_init) == basic_arguments["n_bins"]
+    np.testing.assert_array_equal(output.dry_radii, r_d_init)
+
+
+def test_temperature(basic_arguments, basic_1mode_args, helper_args, n_stp_1mode):
+    """
+    Checks if temperature array returned by simulation, after zero time steps,
+    contains two values (initial and final) equal to initially passed temperature
+    """
+
+    # Arrange
+    initial_temperature = 273.15 * SI.K
+
+    args = {
+        **n_stp_1mode,
+        "RH": helper_args["RH"],
+        "nt": helper_args["nt"],
+    }
+
+    # Act
+    output = parcel(
+        output_temperature=True,
+        **basic_arguments,
+        **basic_1mode_args,
+        **args,
+        T=initial_temperature,
+    )
+
+    # assert
+    assert len(output.T) == 2
+    assert output.T[0] == output.T[1] == initial_temperature
+
+
+@pytest.mark.parametrize(
+    "n_sd",
+    (
+        pytest.param(1, marks=pytest.mark.xfail(strict=True, raises=ValueError)),
+        2,
+        pytest.param(3, marks=pytest.mark.xfail(strict=True, raises=ValueError)),
+        100,
+    ),
+)
+def test_quantile_sample_multiple_kappas(n_sd):
+    """
+    checks how multiple kappas are handled
+    """
+    # arrange
+    kappas_in = (0.1, 0.6)
+
+    # act
+    _, __, kappas_out = quantile_sample(
+        n_sd=n_sd,
+        norm=(1, 1),
+        dist=(scipy.stats.norm(), scipy.stats.norm()),
+        kappa=kappas_in,
+    )
+
+    # assert
+    assert len(kappas_out) == n_sd
+    assert all(
+        kappas_out
+        == np.concatenate(
+            tuple(
+                np.full(n_sd // len(kappas_in), kappas_in[m])
+                for m in range(len(kappas_in))
+            )
+        )
+    )
 
 
 class TestExampleBasics:
@@ -150,15 +283,15 @@ class TestExampleBasics:
 
     # pylint:disable=missing-function-docstring
 
-    @staticmethod
     @pytest.fixture(scope="session", name="nb_vars_basics")
+    @staticmethod
     def variables_fixture_basics():
         return notebook_vars(
             file=Path(__file__).parent / "examples" / "basics.ipynb", plot=False
         )
 
-    @staticmethod
     @pytest.fixture(scope="session", name="nb_vars_raw_state")
+    @staticmethod
     def variables_fixture_raw_state():
         return notebook_vars(
             file=Path(__file__).parent / "examples" / "raw_state.ipynb", plot=False
@@ -168,12 +301,11 @@ class TestExampleBasics:
     def test_raw_state_nb(nb_vars_raw_state):
         pass  # TODO
 
-    @staticmethod
     @pytest.mark.parametrize("var", ("s_max", "n_act"))
+    @staticmethod
     def test_monotonic_vars(nb_vars_basics, var):
         assert all(np.diff(nb_vars_basics[var])) > 0
 
-    @staticmethod
     @pytest.mark.parametrize(
         "var, index, value",
         (
@@ -183,15 +315,16 @@ class TestExampleBasics:
             ("n_act", -1, 78.5e7),
         ),
     )
+    @staticmethod
     def test_check_values(nb_vars_basics, var, index, value):
         np.testing.assert_approx_equal(nb_vars_basics[var][index], value, significant=5)
 
-    @staticmethod
     @pytest.mark.xfail(
         platform.system() == "Darwin" and platform.machine() == "x86_64",
         reason="GitHub workers performance seem to vary",
     )
     @pytest.mark.xfail("CI" not in os.environ, reason="Checking only on CI")
+    @staticmethod
     def test_no_regression_in_walltime(nb_vars_basics):
         assert nb_vars_basics["wall_time"] < 15 * SI.s
 

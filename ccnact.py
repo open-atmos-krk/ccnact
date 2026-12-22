@@ -8,13 +8,12 @@ paper draft. Dependencies are: NumPy, SciPy, pytest and Pint (which is de-facto 
 used within tests, by default all computations are done on pure floats).
 """
 
-# pylint: disable=non-ascii-name,fixme,no-member,import-error,global-statement
-# pylint: disable=too-many-arguments,too-many-locals,too-many-positional-arguments
+# pylint: disable=no-member,global-statement,too-many-arguments,too-many-locals,too-many-positional-arguments
 
 import math
 from collections import namedtuple
 from importlib.metadata import PackageNotFoundError, version
-from typing import Iterable
+from typing import Iterable, Optional
 
 import numpy as np
 import pint
@@ -33,7 +32,8 @@ def parcel(
     sigma: float = 0.072,
     kappa: Iterable[float],
     meanr: Iterable[float],
-    n_tot: Iterable[float],
+    n_stp: Optional[Iterable[float]] = None,
+    n_vol: Optional[Iterable[float]] = None,
     gstdv: Iterable[float],
     MAC: float = 1,
     n_bins: float,
@@ -53,19 +53,50 @@ def parcel(
     stop_at_s_max: bool = False,
     method: str = "LSODA",
     rtol: float = 1e-4,
+    output_time=False,
+    output_n_aer_stp=False,
+    output_n_act_stp=False,
+    output_act_flag=False,
+    output_RH=False,
+    output_wet_radii=False,
+    output_dry_radii=False,
+    output_temperature=False,
 ):
-    """runs a simulation for the given parameters and returns a tuple of:
-    - concentration of droplets with r_wet>r_crit at final timestep (in metre^{-3} @ STP);
-    - relative humidity (saturation) profile during the ascent (1D float array);
-    - wet radii (2D float array);
-    - time coordinate (1D float array);
-    - activation status defined by r_w>r_c condition (2D Boolea array).
     """
-    assert len(kappa) == len(meanr) == len(n_tot) == len(gstdv)
-    assert all(np.asarray(kappa) == kappa[0])  # TODO
-    assert MAC == 1  # TODO
+    runs a simulation for the given parameters and returns a `namedtuple` composed
+    of elements specified by the following flags (all returned values are in SI units):
+    - if `output_n_act_stp` is True: volume concentration of droplets with r_wet>r_crit
+        at final timestep (in metre^{-3} @ STP);
+    - if `output_n_aer_stp` is True: complement of the above,
+        i.e. volume concentration of unactivated particles (at STP)
+    - if `output_RH` is True: relative humidity (saturation)
+        profile during the ascent (1D float array);
+    - if `output_wet_radii` is True: wet radii (2D float array);
+    - if `output_dry_radii` is True: dry radii (1D float array, constant throughout the simulation);
+    - if `output_time` is True: time coordinate (1D float array);
+    - if `output_act_flag` is True: activation status defined
+        by r_w>r_c condition (2D Boolean array);
+    - if `output_temperature` is True: temperature profile (1D float array).
+
+    parameters:
+    - `n_stp`: volume concentration (per mode) at standard temperature (T = 15℃)
+        and pressure (p = 1013.25 hPa) and RH=0
+    - `n_vol`: volume concentration (per mode) at temperature `T` and pressure `p`
+    """
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
+
+    assert n_stp is None or n_vol is None
+    if n_vol is not None:
+        p_v = RH * eqp.p_vs(c, T)
+        ρ_d = eqp.ρ_d(c, p - p_v, T)
+        ρ_v = eqp.ρ_v(c, p_v, T)
+        n_stp = tuple(n * c.ρ_stp / (ρ_d + ρ_v) for n in n_vol)
+        del n_vol
+
+    assert len(kappa) == len(meanr) == len(n_stp) == len(gstdv)
+    assert MAC == 1  # TODO
+
     _, ix, s = cfg_ccn(
         c,
         si,
@@ -76,7 +107,7 @@ def parcel(
         n_sd=n_bins,
         kappa=kappa,
         meanr=meanr,
-        n_tot=n_tot,
+        n_stp=n_stp,
         gstdv=gstdv,
         nt=nt,
         dt=dt or 1 * si.s,
@@ -87,18 +118,33 @@ def parcel(
         c=c, s=s, ix=ix, y0=y0, stop_at_s_max=stop_at_s_max, method=method, rtol=rtol
     )
 
-    p_d = sol.y[ix.p_d] * si.Pa
+    output = {}
     T = sol.y[ix.T] * si.K
     r_w = eqp.r_w(c, x=sol.y[ix.x])
-    RH = eqp.RH(
-        q_v=s.q_t - eqp.q_l(c, s, r_w=r_w),
-        ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
-        ρ_d=eqp.ρ_d(c, p_d=p_d, T=T),
-    )
-    act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
-    n_a = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
-    time = sol.t * si.s
-    return n_a, RH, r_w, time, act
+    if output_temperature:
+        output["T"] = T
+    if output_wet_radii:
+        output["wet_radii"] = r_w
+    if output_dry_radii:
+        output["dry_radii"] = s.r_d
+    if output_RH:
+        p_d = sol.y[ix.p_d] * si.Pa
+        output["RH"] = eqp.RH(
+            q_v=s.q_t - eqp.q_l(c, s, r_w=r_w),
+            ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
+            ρ_d=eqp.ρ_d(c, p_d=p_d, T=T),
+        )
+    if output_n_act_stp or output_n_aer_stp or output_act_flag:
+        act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
+        if output_n_act_stp:
+            output["n_act_stp"] = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
+        if output_n_aer_stp:
+            output["n_aer_stp"] = ~act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
+        if output_act_flag:
+            output["act_flag"] = act
+    if output_time:
+        output["time"] = sol.t * si.s
+    return namedtuple("ccnact_output", output.keys())(**output)
 
 
 def cfg_ccn(
@@ -113,7 +159,7 @@ def cfg_ccn(
     n_sd=44,
     meanr=(3.2e-8,),
     gstdv=(1.75,),
-    n_tot=(8e9,),
+    n_stp=(8e9,),
     kappa=(0.7,),
     nt=150,
     dt=1,
@@ -128,12 +174,11 @@ def cfg_ccn(
                 s := math.log(gstdv[m]),
                 scale=(meanr[m]) / math.exp((s**2) / 2),
             )
-            for m in range(len(n_tot))
+            for m in range(len(n_stp))
         ),
-        "norm": tuple(n_tot[m] * v_m3_stp for m in range(len(n_tot))),
+        "norm": tuple(n_stp[m] * v_m3_stp for m in range(len(n_stp))),
         "Δv_m3_stp": v_m3_stp,
         "n_sd": n_sd,
-        "κ": kappa[0],
     }
     cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
         dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
@@ -179,7 +224,8 @@ def quantile_sample(*, dist, n_sd, norm, kappa):
     represented with `n_sd // len(dist)` super-particles"""
     n_modes = len(dist)
     n_per_mode = n_sd // n_modes
-    assert n_per_mode * n_modes == n_sd
+    if n_per_mode * n_modes != n_sd:
+        raise ValueError("n_sd must be a multiple of len(dist)")
     q = (np.arange(n_per_mode) + 0.5) / n_per_mode
     return (
         np.concatenate(tuple(dist[m].ppf(q) for m in range(n_modes))),
