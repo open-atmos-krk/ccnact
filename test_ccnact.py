@@ -24,73 +24,6 @@ from ccnact import (
     stop_cond,
 )
 
-# pylint: disable=non-ascii-name,fixme,redefined-outer-name
-
-
-@pytest.fixture
-def basic_arguments():
-    """
-    Returns a dictionary of valid values for selected essential arguments
-    """
-    return {
-        "w": 1 * SI.m / SI.s,
-        "p": 1000 * SI.hPa,
-        "R_d": 287.0 * SI.J / SI.K / SI.kg,
-        "n_bins": 100,
-    }
-
-
-@pytest.fixture
-def basic_1mode_args():
-    """
-    Returns a dictionary of arguments that are the same for example 1 run tests
-    """
-    return {
-        "kappa": (0.8,),
-        "meanr": (30 * SI.nm,),
-        "gstdv": (1.5,),
-    }
-
-
-@pytest.fixture
-def n_stp_1mode():
-    """Returns n_stp for single mode"""
-    return {
-        "n_stp": (0.5e9,),
-    }
-
-
-@pytest.fixture
-def n_stp_2modes():
-    """Returns n_stp for two modes"""
-    return {
-        "n_stp": (0.5e9, 0.5e9),
-    }
-
-
-@pytest.fixture
-def basic_2modes_args():
-    """
-    Returns a dictionary of arguments that are the same example all 2-run tests
-    """
-    return {
-        "kappa": (0.8, 0.8),
-        "meanr": (3e-8, 3e-8),
-        "gstdv": (1.5, 1.5),
-    }
-
-
-@pytest.fixture
-def helper_args():
-    """
-    Returns a dictionary of values that vary for one test, but stay the same for others
-    """
-    return {
-        "T": 300 * SI.K,
-        "RH": 0.0,
-        "nt": 0,
-    }
-
 
 @pytest.mark.parametrize(
     "ctx",
@@ -215,16 +148,12 @@ def test_stp_vs_vol_conv(basic_arguments, basic_1mode_args, helper_args):
     return the same values
     """
     # arrange
-    args = {
-        "T": helper_args["T"],
-        "RH": helper_args["RH"],
-        "nt": helper_args["nt"],
-    }
+    args = {**helper_args, "R_d": 287.0 * SI.J / SI.K / SI.kg}
     pressure_stp = 1013.25 * SI.hPa
     temperature_stp = (273.15 + 15) * SI.K
-    rho_stp = pressure_stp / temperature_stp / basic_arguments["R_d"]
+    rho_stp = pressure_stp / temperature_stp / args["R_d"]
 
-    rho = basic_arguments["p"] / basic_arguments["R_d"] / helper_args["T"]
+    rho = basic_arguments["p"] / args["R_d"] / helper_args["T"]
 
     n_vol = 100 / SI.cm**3
     n_stp = n_vol * rho_stp / rho

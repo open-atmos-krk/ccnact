@@ -8,8 +8,7 @@ paper draft. Dependencies are: NumPy, SciPy, pytest and Pint (which is de-facto 
 used within tests, by default all computations are done on pure floats).
 """
 
-# pylint: disable=non-ascii-name,fixme,no-member,import-error,global-statement
-# pylint: disable=too-many-arguments,too-many-locals,too-many-positional-arguments
+# pylint: disable=no-member,global-statement,too-many-arguments,too-many-locals,too-many-positional-arguments
 
 import math
 from collections import namedtuple
@@ -73,7 +72,7 @@ def parcel(
     - if `output_RH` is True: relative humidity (saturation)
         profile during the ascent (1D float array);
     - if `output_wet_radii` is True: wet radii (2D float array);
-    - if `output_dry_radii` is True: dry radii (1D float array constant throughout the simulation);
+    - if `output_dry_radii` is True: dry radii (1D float array, constant throughout the simulation);
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);
