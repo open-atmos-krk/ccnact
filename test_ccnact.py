@@ -20,6 +20,7 @@ from ccnact import (
     initial_condition,
     ode_rhs,
     parcel,
+    quantile_sample,
     solve,
     stop_cond,
 )
@@ -102,7 +103,7 @@ def test_case_from_the_paper():
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=temp), T=temp),
             ρ_d=eqp.ρ_d(c, p_d=p_d, T=temp),
         )
-        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :])
+        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :], κ=s.κ[:, None])
 
         n_a = (r_w[:, -1] > r_c[:, -1]) @ s.ξ / s.m_d * c.ρ_stp
         err = np.amax(s.ξ) / s.m_d * c.ρ_stp
@@ -238,6 +239,43 @@ def test_temperature(basic_arguments, basic_1mode_args, helper_args, n_stp_1mode
     # assert
     assert len(output.T) == 2
     assert output.T[0] == output.T[1] == initial_temperature
+
+
+@pytest.mark.parametrize(
+    "n_sd",
+    (
+        pytest.param(1, marks=pytest.mark.xfail(strict=True, raises=ValueError)),
+        2,
+        pytest.param(3, marks=pytest.mark.xfail(strict=True, raises=ValueError)),
+        100,
+    ),
+)
+def test_quantile_sample_multiple_kappas(n_sd):
+    """
+    checks how multiple kappas are handled
+    """
+    # arrange
+    kappas_in = (0.1, 0.6)
+
+    # act
+    _, __, kappas_out = quantile_sample(
+        n_sd=n_sd,
+        norm=(1, 1),
+        dist=(scipy.stats.norm(), scipy.stats.norm()),
+        kappa=kappas_in,
+    )
+
+    # assert
+    assert len(kappas_out) == n_sd
+    assert all(
+        kappas_out
+        == np.concatenate(
+            tuple(
+                np.full(n_sd // len(kappas_in), kappas_in[m])
+                for m in range(len(kappas_in))
+            )
+        )
+    )
 
 
 class TestExampleBasics:

@@ -83,7 +83,6 @@ def parcel(
         and pressure (p = 1013.25 hPa) and RH=0
     - `n_vol`: volume concentration (per mode) at temperature `T` and pressure `p`
     """
-    assert all(np.asarray(kappa) == kappa[0])  # TODO
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
 
@@ -136,7 +135,7 @@ def parcel(
             ρ_d=eqp.ρ_d(c, p_d=p_d, T=T),
         )
     if output_n_act_stp or output_n_aer_stp or output_act_flag:
-        act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :])
+        act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
         if output_n_act_stp:
             output["n_act_stp"] = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
         if output_n_aer_stp:
@@ -180,12 +179,9 @@ def cfg_ccn(
         "norm": tuple(n_stp[m] * v_m3_stp for m in range(len(n_stp))),
         "Δv_m3_stp": v_m3_stp,
         "n_sd": n_sd,
-        "κ": kappa[0],
     }
-    cfg["r_d"], cfg["ξ"] = quantile_sample(
-        dist=cfg["dist"],
-        n_sd=cfg["n_sd"],
-        norm=cfg["norm"],
+    cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
+        dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
     )
     e = RH * eqp.p_vs(c, T * si.K)
     q_t = c.eps * e / (p * si.Pa - e)
@@ -222,13 +218,14 @@ def cfg_ccn(
     )
 
 
-def quantile_sample(*, dist, n_sd, norm):
+def quantile_sample(*, dist, n_sd, norm, kappa):
     """samples muti-mode lognormal size distribution on `n_sd` size sections
     with a uniform-in-multiplicity-per-mode layout, in which each mode is
     represented with `n_sd // len(dist)` super-particles"""
     n_modes = len(dist)
     n_per_mode = n_sd // n_modes
-    assert n_per_mode * n_modes == n_sd
+    if n_per_mode * n_modes != n_sd:
+        raise ValueError("n_sd must be a multiple of len(dist)")
     q = (np.arange(n_per_mode) + 0.5) / n_per_mode
     return (
         np.concatenate(tuple(dist[m].ppf(q) for m in range(n_modes))),
@@ -238,6 +235,7 @@ def quantile_sample(*, dist, n_sd, norm):
                 for m in range(n_modes)
             )
         ),
+        np.concatenate(tuple(np.full(n_per_mode, kappa[m]) for m in range(n_modes))),
     )
 
 
@@ -294,7 +292,7 @@ def __ode_helper(y, e, c, s, ix):
         c,
         r_w=r_w,
         ρ_v=ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ_d, q_v=s.q_t - e.q_l(c, s, r_w=r_w)),
-        ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T]),
+        ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ),
     )
     dq_v__dt = e.dq_v__dt(c, s, r_w=r_w, dr_w__dt=dr_w__dt)
     return ρ_d, ρ_vs, r_w, dr_w__dt, dq_v__dt
@@ -304,8 +302,8 @@ eqp = namedtuple(
     "Eqs",
     (
         eqp := {
-            "RH_eq": lambda c, s, r_w, r_d, T: (r_w**3 - r_d**3)
-            / (r_w**3 - r_d**3 * (1 - s.κ))
+            "RH_eq": lambda c, s, r_w, r_d, T, κ: (r_w**3 - r_d**3)
+            / (r_w**3 - r_d**3 * (1 - κ))
             * np.exp(2 * s.σ_w / (c.R_v * T * c.ρ_w * r_w)),
             "dp_d__dt": lambda c, p, ρ_d: -p.w * ρ_d * c.g,
             "dT__dt": lambda c, dp_d__dt, dq_v__dt, ρ_d: (
@@ -327,8 +325,8 @@ eqp = namedtuple(
             * (s.ξ * r_w**2 @ dr_w__dt)
             / s.m_d
             * c.ρ_w,
-            "r_c": lambda c, s, r_d, T: (
-                3 * s.κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
+            "r_c": lambda c, s, r_d, T, κ: (
+                3 * κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
             )
             ** 0.5,
             "ode_helper": __ode_helper,
@@ -371,9 +369,9 @@ def initial_condition(e, c, s, ix):
     )
     cmn |= {"s": s}
     root = scipy_optimize_elementwise.find_root(
-        lambda x, r_d: rh - e.RH_eq(r_w=x, r_d=r_d, **cmn),
-        (s.r_d, e.r_c(r_d=s.r_d, **cmn)),
-        args=(s.r_d,),
+        lambda x, r_d, κ: rh - e.RH_eq(r_w=x, r_d=r_d, κ=κ, **cmn),
+        (s.r_d, e.r_c(r_d=s.r_d, κ=s.κ, **cmn)),
+        args=(s.r_d, s.κ),
     )
     assert all(root.success)
 
