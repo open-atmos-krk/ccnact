@@ -52,7 +52,7 @@ def parcel(
     D_v: float = None,
     stop_at_s_max: bool = False,
     method: str = "LSODA",
-    rtol: float = 1e-4,
+    rtol: float = 1e-5,
     output_time=False,
     output_n_aer_stp=False,
     output_n_act_stp=False,
@@ -129,7 +129,6 @@ def parcel(
     if output_dry_radii:
         output["dry_radii"] = s.r_d
     if output_RH:
-        #p_d = sol.y[ix.p_d] * si.Pa
         p = sol.y[ix.p] * si.Pa
         ρ_d = eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=T, q_v=q_v)) / (1 + q_v)
         output["RH"] = eqp.RH(
