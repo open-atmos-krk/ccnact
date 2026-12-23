@@ -131,7 +131,7 @@ def parcel(
     if output_RH:
         #p_d = sol.y[ix.p_d] * si.Pa
         p = sol.y[ix.p] * si.Pa
-        ρ_d = eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=T, q_v=q_v)) / (1 + q_v),
+        ρ_d = eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=T, q_v=q_v)) / (1 + q_v)
         output["RH"] = eqp.RH(
             q_v=q_v,
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
