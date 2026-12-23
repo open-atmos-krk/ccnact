@@ -1,5 +1,6 @@
 """Tests for use with pytest"""
 
+import inspect
 import math
 import os
 import platform
@@ -48,14 +49,14 @@ def test_ode_rhs():
         _, ix, s = cfg_ccn(c, si)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p_d] *= si.Pa
+        y[ix.p] *= si.Pa
 
         # Act
         rhs = ode_rhs(None, y, [np.nan] * ix.size, eqp, c, s, ix)
 
         # Assert
         assert rhs[ix.T].check("[temperature] / [time]")
-        assert rhs[ix.p_d].check("[pressure] / [time]")
+        assert rhs[ix.p].check("[pressure] / [time]")
         assert all(x.check("1 / [time]") for x in rhs[ix.x])
 
 
@@ -67,7 +68,7 @@ def test_stop_cond():
         _, ix, s = cfg_ccn(c, si)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p_d] *= si.Pa
+        y[ix.p] *= si.Pa
 
         # Act
         drh_dt = stop_cond(None, y, [np.nan] * ix.size, eqp, c, s, ix)
@@ -90,19 +91,20 @@ def test_case_from_the_paper():
     c, si = constants()
     _, ix, s = cfg_ccn(c, si)
     y0 = initial_condition(eqp, c, s, ix)
-    sol = solve(c=c, s=s, ix=ix, y0=y0, stop_at_s_max=False, method="LSODA", rtol=1e-4)
+    sol = solve(c=c, s=s, ix=ix, y0=y0, stop_at_s_max=False, method="LSODA", rtol=1e-5)
 
     with DimensionalAnalysis():
         c, si = constants()
         _, ix, s = cfg_ccn(c, si)
 
-        p_d = sol.y[ix.p_d] * si.Pa
+        p = sol.y[ix.p] * si.Pa
         temp = sol.y[ix.T] * si.K
         r_w = eqp.r_w(c, x=sol.y[ix.x])
+        q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
         rh = eqp.RH(
-            q_v=s.q_t - eqp.q_l(c, s, r_w=r_w),
+            q_v=q_v,
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=temp), T=temp),
-            ρ_d=eqp.ρ_d(c, p_d=p_d, T=temp),
+            ρ_d=eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=temp, q_v=q_v)) / (1 + q_v),
         )
         r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :], κ=s.κ[:, None])
 
@@ -110,8 +112,11 @@ def test_case_from_the_paper():
         err = np.amax(s.ξ) / s.m_d * c.ρ_stp
 
     # assert
-    assert f"{min(rh):.2g~}" == "0.91"
-    assert f"{max(rh - 1):.2g~}" == "0.0016"
+    assert (
+        f"{min(rh):.2g~}"
+        == f"{inspect.signature(cfg_ccn).parameters["RH"].default:.2g}"
+    )
+    assert f"{max(rh - 1):.2g~}" == "0.0017"
     assert f"{n_a.to(u := si.cm**-3):.4g~}" == "1091 / cm ** 3"
     assert f"{err.to(u):.3g~}" == "182 / cm ** 3"
 
@@ -140,7 +145,7 @@ def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes)
         D_v=2.26e-05,
         stop_at_s_max=stop_at_s_max,
     )
-    np.testing.assert_approx_equal(actual=max(output.RH), desired=1.002026)
+    np.testing.assert_approx_equal(actual=max(output.RH), desired=1.00203)
     np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
 
 
@@ -313,7 +318,7 @@ class TestExampleBasics:
             ("s_max", 0, 1.00117),
             ("n_act", 0, 80e6),
             ("s_max", -1, 1.00421),
-            ("n_act", -1, 78.5e7),
+            ("n_act", -1, 79e7),
         ),
     )
     @staticmethod
