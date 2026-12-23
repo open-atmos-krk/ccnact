@@ -90,7 +90,7 @@ def test_case_from_the_paper():
     c, si = constants()
     _, ix, s = cfg_ccn(c, si)
     y0 = initial_condition(eqp, c, s, ix)
-    sol = solve(c=c, s=s, ix=ix, y0=y0, stop_at_s_max=False, method="LSODA", rtol=1e-4)
+    sol = solve(c=c, s=s, ix=ix, y0=y0, stop_at_s_max=False, method="LSODA", rtol=1e-5)
 
     with DimensionalAnalysis():
         c, si = constants()
@@ -115,7 +115,7 @@ def test_case_from_the_paper():
         f"{min(rh):.2g~}"
         == f"{inspect.signature(cfg_ccn).parameters["RH"].default:.2g}"
     )
-    assert f"{max(rh - 1):.2g~}" == "0.0016"
+    assert f"{max(rh - 1):.2g~}" == "0.0017"
     assert f"{n_a.to(u := si.cm**-3):.4g~}" == "1091 / cm ** 3"
     assert f"{err.to(u):.3g~}" == "182 / cm ** 3"
 
