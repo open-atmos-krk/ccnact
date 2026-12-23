@@ -3,6 +3,7 @@
 import math
 import os
 import platform
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -324,6 +325,7 @@ class TestExampleBasics:
         reason="GitHub workers performance seem to vary",
     )
     @pytest.mark.xfail("CI" not in os.environ, reason="Checking only on CI")
+    @pytest.mark.skipif("coverage" in sys.modules, reason="Skip during coverage runs")
     @staticmethod
     def test_no_regression_in_walltime(nb_vars_basics):
         assert nb_vars_basics["wall_time"] < 15 * SI.s
