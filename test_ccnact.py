@@ -21,7 +21,6 @@ from ccnact import (
     initial_condition,
     ode_rhs,
     parcel,
-    quantile_sample,
     solve,
     stop_cond,
 )
@@ -143,6 +142,16 @@ def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes)
     np.testing.assert_approx_equal(actual=max(output.RH), desired=1.002026)
     np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
 
+    from matplotlib import (  # this is just temporary # pylint: disable=import-outside-toplevel
+        pyplot,
+    )
+
+    print(output.RH)
+    pyplot.plot(output.RH)
+    pyplot.show()
+    np.testing.assert_approx_equal(max(output.RH), 1.002026)
+    np.testing.assert_approx_equal(output.n_act_stp, 220e6)
+
 
 def test_stp_vs_vol_conv(basic_arguments, basic_1mode_args, helper_args):
     """
@@ -251,7 +260,7 @@ def test_temperature(basic_arguments, basic_1mode_args, helper_args, n_stp_1mode
         100,
     ),
 )
-def test_quantile_sample_multiple_kappas(n_sd):
+def test_quantile_sample_multiple_kappas(n_sd, basic_2modes_args):
     """
     checks how multiple kappas are handled
     """
@@ -259,12 +268,10 @@ def test_quantile_sample_multiple_kappas(n_sd):
     kappas_in = (0.1, 0.6)
 
     # act
-    _, __, kappas_out = quantile_sample(
-        n_sd=n_sd,
-        norm=(1, 1),
-        dist=(scipy.stats.norm(), scipy.stats.norm()),
-        kappa=kappas_in,
+    cfg, _, __ = cfg_ccn(
+        *constants(), **{**basic_2modes_args, "kappa": kappas_in}, n_sd=n_sd
     )
+    kappas_out = cfg["κ"]
 
     # assert
     assert len(kappas_out) == n_sd

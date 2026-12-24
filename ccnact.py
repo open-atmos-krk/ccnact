@@ -53,6 +53,7 @@ def parcel(
     stop_at_s_max: bool = False,
     method: str = "LSODA",
     rtol: float = 1e-4,
+    sampling: str = "quantile",
     output_time=False,
     output_n_aer_stp=False,
     output_n_act_stp=False,
@@ -82,6 +83,7 @@ def parcel(
     - `n_stp`: volume concentration (per mode) at standard temperature (T = 15℃)
         and pressure (p = 1013.25 hPa) and RH=0
     - `n_vol`: volume concentration (per mode) at temperature `T` and pressure `p`
+    - sampling: "quantile" or "loglinear" determines the sampling method
     """
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
@@ -112,6 +114,7 @@ def parcel(
         nt=nt,
         dt=dt or 1 * si.s,
         p=p,
+        sampling=sampling,
     )
     y0 = initial_condition(eqp, c, s, ix)
     sol = solve(
@@ -163,10 +166,15 @@ def cfg_ccn(
     kappa=(0.7,),
     nt=150,
     dt=1,
+    sampling="quantile",
 ):
     """returns a tuple of (internally used): config dict, indices namedtuple
     and setup namedtuple; the default function arguments match the setup
     used in the GMD draft"""
+    if (n_per_mode := n_sd // len(kappa)) * len(kappa) != n_sd:
+        raise ValueError("n_sd must be a multiple of len(kappa)")
+    assert sampling in ("quantile", "loglinear")
+
     v_m3_stp = 1
     cfg = {
         "dist": tuple(
@@ -180,9 +188,17 @@ def cfg_ccn(
         "Δv_m3_stp": v_m3_stp,
         "n_sd": n_sd,
     }
-    cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
-        dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
+
+    cfg["κ"] = np.concatenate(tuple(np.full(n_sd // len(kappa), k) for k in kappa))
+    cfg["r_d"], cfg["ξ"] = {
+        "quantile": quantile_sample,
+        "loglinear": log_linear_sample,
+    }[sampling](
+        dist=cfg["dist"],
+        n_per_mode=n_per_mode,
+        norm=cfg["norm"],
     )
+
     e = RH * eqp.p_vs(c, T * si.K)
     q_t = c.eps * e / (p * si.Pa - e)
     return (
@@ -218,24 +234,48 @@ def cfg_ccn(
     )
 
 
-def quantile_sample(*, dist, n_sd, norm, kappa):
+def quantile_sample(*, dist, n_per_mode, norm):
     """samples muti-mode lognormal size distribution on `n_sd` size sections
     with a uniform-in-multiplicity-per-mode layout, in which each mode is
     represented with `n_sd // len(dist)` super-particles"""
-    n_modes = len(dist)
-    n_per_mode = n_sd // n_modes
-    if n_per_mode * n_modes != n_sd:
-        raise ValueError("n_sd must be a multiple of len(dist)")
     q = (np.arange(n_per_mode) + 0.5) / n_per_mode
     return (
-        np.concatenate(tuple(dist[m].ppf(q) for m in range(n_modes))),
+        np.concatenate(tuple(d.ppf(q) for d in dist)),
         np.concatenate(
-            tuple(
-                np.full(n_per_mode, norm[m] / n_per_mode, dtype=np.int64)
-                for m in range(n_modes)
-            )
+            tuple(np.full(n_per_mode, n / n_per_mode, dtype=np.int64) for n in norm)
         ),
-        np.concatenate(tuple(np.full(n_per_mode, kappa[m]) for m in range(n_modes))),
+    )
+
+
+def log_linear_sample(dist, n_per_mode, norm):
+    """deterministic sampling with logarithmic bin layout"""
+    n_modes = len(dist)
+
+    medians = tuple(d.ppf(0.5) for d in dist)
+    sigmas = tuple(np.exp(d.args[0]) for d in dist)  # TODO: assumes lognormal
+
+    log_r_min = np.log10(min(medians) / (10 * min(sigmas)))
+    log_r_max = np.log10(max(medians) * 10 * max(sigmas))
+    rs = np.concatenate(
+        tuple(
+            np.logspace(log_r_min, log_r_max, num=n_per_mode + 1)
+            for _ in range(n_modes)
+        )
+    )
+    ksi = np.concatenate(
+        tuple(
+            [
+                # 0.5 * (b - a) * (dist[m].pdf(a) + dist[m].pdf(b)) # TODO: remove
+                dist[m].cdf(b) - dist[m].cdf(a)
+                for a, b in zip(rs[:-1], rs[1:])
+            ]
+            for m in range(n_modes)
+        )
+    )
+    assert sum(ksi) <= 1.01 * sum(norm)  # and sum(ksi) >= 0.98 * sum(norm)
+    return (
+        np.sqrt(rs[:-1] * rs[1:]),
+        ksi,
     )
 
 
@@ -337,7 +377,8 @@ eqp = namedtuple(
 
 def ode_rhs(_, y, dy__dt, e, c, s, ix):
     """ODE system right-hand-side following eq. (13) in Arabas & Shima 2017
-    (https://doi.org/10.5194/npg-24-535-2017)"""
+    (https://doi.org/10.5194/npg-24-535-2017) but with full air density
+    instead of dry air density"""
     ρ_d, _, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
     dy__dt[ix.p_d] = e.dp_d__dt(c, s, ρ_d=ρ_d)
     dy__dt[ix.x] = dr_w__dt / e.dr_w__dx(r_w=r_w)
