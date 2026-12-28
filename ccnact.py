@@ -61,6 +61,7 @@ def parcel(
     output_wet_radii=False,
     output_dry_radii=False,
     output_temperature=False,
+    hydrostatics="moist",
 ):
     """
     runs a simulation for the given parameters and returns a `namedtuple` composed
@@ -86,11 +87,14 @@ def parcel(
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
 
+    assert hydrostatics in ("moist", "dry")
+    eqp = equations(hydrostatics)
+
     assert n_stp is None or n_vol is None
     if n_vol is not None:
         p_v = RH * eqp.p_vs(c, T)
-        ρ_d = eqp.ρ_d(c, p - p_v, T)
         ρ_v = eqp.ρ_v(c, p_v, T)
+        ρ_d = (p - p_v) / c.R_d / T
         n_stp = tuple(n * c.ρ_stp / (ρ_d + ρ_v) for n in n_vol)
         del n_vol
 
@@ -100,6 +104,7 @@ def parcel(
     _, ix, s = cfg_ccn(
         c,
         si,
+        eqp,
         w=w,
         sigma=sigma,
         RH=RH,
@@ -115,7 +120,14 @@ def parcel(
     )
     y0 = initial_condition(eqp, c, s, ix)
     sol = solve(
-        c=c, s=s, ix=ix, y0=y0, stop_at_s_max=stop_at_s_max, method=method, rtol=rtol
+        c=c,
+        s=s,
+        ix=ix,
+        eqp=eqp,
+        y0=y0,
+        stop_at_s_max=stop_at_s_max,
+        method=method,
+        rtol=rtol,
     )
 
     output = {}
@@ -129,8 +141,8 @@ def parcel(
     if output_dry_radii:
         output["dry_radii"] = s.r_d
     if output_RH:
-        p = sol.y[ix.p] * si.Pa
-        ρ_d = eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=T, q_v=q_v)) / (1 + q_v)
+        px = sol.y[ix.px] * si.Pa
+        ρ_d = eqp.ρ_d(c, px=px, T=T, q_v=q_v)
         output["RH"] = eqp.RH(
             q_v=q_v,
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
@@ -152,6 +164,7 @@ def parcel(
 def cfg_ccn(
     c,
     si,
+    eqp,
     *,
     w=2.5,
     sigma=0.072,
@@ -194,7 +207,7 @@ def cfg_ccn(
             (
                 ix := {
                     "x": slice(0, cfg["n_sd"]),
-                    "p": cfg["n_sd"],
+                    "px": cfg["n_sd"],
                     "T": cfg["n_sd"] + 1,
                     "size": cfg["n_sd"] + 2,
                 }
@@ -204,7 +217,7 @@ def cfg_ccn(
             "Setup",
             (
                 s := {
-                    "p_0": p * si.Pa,  # initial presure
+                    "px_0": eqp.px(p * si.Pa, e=e),  # initial dry/total presure
                     "t_max": nt * dt * si.s,  # temporal extent
                     "q_t": q_t,  # total water
                     "w": w * si.m / si.s,  # updraft speed
@@ -289,8 +302,7 @@ def __ode_helper(y, e, c, s, ix):
     """common calculations for ODE solution"""
     r_w = e.r_w(c, x=y[ix.x])
     q_v = s.q_t - e.q_l(c, s, r_w=r_w)
-    ρ = e.ρ_d(c, p_d=y[ix.p], T=e.T_v(c, y[ix.T], q_v))
-    ρ_d = ρ / (1 + q_v)
+    ρ_d = e.ρ_d(c, px=y[ix.px], T=y[ix.T], q_v=q_v)
     ρ_vs = e.ρ_v(c, p_v=e.p_vs(c, T=y[ix.T]), T=y[ix.T])
     dr_w__dt = e.dr_w__dt(
         c,
@@ -299,64 +311,87 @@ def __ode_helper(y, e, c, s, ix):
         ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ),
     )
     dq_v__dt = e.dq_v__dt(c, s, r_w=r_w, dr_w__dt=dr_w__dt)
-    return ρ, ρ_vs, r_w, dr_w__dt, dq_v__dt
+    return e.ρx(ρ_d, q_v), ρ_vs, r_w, dr_w__dt, dq_v__dt
 
 
-eqp = namedtuple(
-    "Eqs",
-    (
-        eqp := {
-            "RH_eq": lambda c, s, r_w, r_d, T, κ: (r_w**3 - r_d**3)
-            / (r_w**3 - r_d**3 * (1 - κ))
-            * np.exp(2 * s.σ_w / (c.R_v * T * c.ρ_w * r_w)),
-            "dp__dt": lambda c, p, ρ: -p.w * ρ * c.g,
-            "dT__dt": lambda c, dp__dt, dq_v__dt, ρ: (dp__dt / ρ - dq_v__dt * c.l_v)
-            / c.c_pd,
-            "dr_w__dt": lambda c, r_w, ρ_v, ρ_o: c.D_v / c.ρ_w * (ρ_v - ρ_o) / r_w,
-            "x": lambda c, r_w: np.log(r_w / c.r_0),
-            "r_w": lambda c, x: c.r_0 * np.exp(x),
-            "dr_w__dx": lambda r_w: r_w,
-            "ρ_d": lambda c, p_d, T: p_d / c.R_d / T,
-            "ρ_v": lambda c, p_v, T: p_v / c.R_v / T,
-            "p_vs": lambda c, T: c.B80_G0
-            * np.exp((c.B80_G1 * (T - c.T_0C)) / ((T - c.T_0C) + c.B80_G2)),
-            "RH": lambda q_v, ρ_vs, ρ_d: ρ_d * q_v / ρ_vs,
-            "q_l": lambda c, s, r_w: 4 / 3 * np.pi * (c.ρ_w * s.ξ @ r_w**3) / s.m_d,
-            "dq_v__dt": lambda c, s, r_w, dr_w__dt: -4
-            * np.pi
-            * (s.ξ * r_w**2 @ dr_w__dt)
-            / s.m_d
-            * c.ρ_w,
-            "r_c": lambda c, s, r_d, T, κ: (
-                3 * κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
-            )
-            ** 0.5,
-            "T_v": lambda c, T, q_v: T
-            * (1 + q_v / c.eps)
-            / (1 + q_v),  # T*(1+0.61*q_v)
-            "ode_helper": __ode_helper,
-        }
-    ).keys(),
-)(**eqp)
+def equations(hydrostatics):
+    """equations catalogue with a choice of dry or total pressure as the ODE var"""
+
+    def virtual_temperature(c, temperature, q_v):
+        return temperature * (1 + q_v / c.eps) / (1 + q_v)
+
+    return namedtuple(
+        "Eqs",
+        (
+            eqp := {
+                "RH_eq": lambda c, s, r_w, r_d, T, κ: (r_w**3 - r_d**3)
+                / (r_w**3 - r_d**3 * (1 - κ))
+                * np.exp(2 * s.σ_w / (c.R_v * T * c.ρ_w * r_w)),
+                "dpx__dt": lambda c, p, ρx: -p.w * ρx * c.g,
+                "dT__dt": lambda c, dpx__dt, dq_v__dt, ρx: (
+                    dpx__dt / ρx - dq_v__dt * c.l_v
+                )
+                / c.c_pd,
+                "dr_w__dt": lambda c, r_w, ρ_v, ρ_o: c.D_v / c.ρ_w * (ρ_v - ρ_o) / r_w,
+                "x": lambda c, r_w: np.log(r_w / c.r_0),
+                "r_w": lambda c, x: c.r_0 * np.exp(x),
+                "dr_w__dx": lambda r_w: r_w,
+                "ρ_d": (
+                    (lambda c, px, T, q_v: px / c.R_d / T)
+                    if hydrostatics == "dry"
+                    else (
+                        lambda c, px, T, q_v: (
+                            px / c.R_d / virtual_temperature(c, T, q_v)
+                        )
+                        / (1 + q_v)
+                    )
+                ),
+                "ρ_v": lambda c, p_v, T: p_v / c.R_v / T,
+                "p_vs": lambda c, T: c.B80_G0
+                * np.exp((c.B80_G1 * (T - c.T_0C)) / ((T - c.T_0C) + c.B80_G2)),
+                "RH": lambda q_v, ρ_vs, ρ_d: ρ_d * q_v / ρ_vs,
+                "q_l": lambda c, s, r_w: 4 / 3 * np.pi * (c.ρ_w * s.ξ @ r_w**3) / s.m_d,
+                "dq_v__dt": lambda c, s, r_w, dr_w__dt: -4
+                * np.pi
+                * (s.ξ * r_w**2 @ dr_w__dt)
+                / s.m_d
+                * c.ρ_w,
+                "r_c": lambda c, s, r_d, T, κ: (
+                    3 * κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
+                )
+                ** 0.5,
+                "ρx": (
+                    (lambda ρ_d, q_v: ρ_d)
+                    if hydrostatics == "dry"
+                    else (lambda ρ_d, q_v: ρ_d * (1 + q_v))
+                ),
+                "px": (
+                    (lambda p, e: p - e) if hydrostatics == "dry" else (lambda p, e: p)
+                ),
+                "ode_helper": __ode_helper,
+            }
+        ).keys(),
+    )(**eqp)
 
 
 def ode_rhs(_, y, dy__dt, e, c, s, ix):
     """ODE system right-hand-side following eq. (13) in Arabas & Shima 2017
-    (https://doi.org/10.5194/npg-24-535-2017) but with full air density
-    instead of dry air density"""
-    ρ, _, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
-    dy__dt[ix.p] = e.dp__dt(c, s, ρ=ρ)
+    (https://doi.org/10.5194/npg-24-535-2017) but with dry/full air density
+    choice generalised"""
+    ρx, _, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
+    dy__dt[ix.px] = e.dpx__dt(c, s, ρx=ρx)
     dy__dt[ix.x] = dr_w__dt / e.dr_w__dx(r_w=r_w)
-    dy__dt[ix.T] = e.dT__dt(c, dp__dt=dy__dt[ix.p], dq_v__dt=dq_v__dt, ρ=ρ)
+    dy__dt[ix.T] = e.dT__dt(c, dpx__dt=dy__dt[ix.px], dq_v__dt=dq_v__dt, ρx=ρx)
     return dy__dt
 
 
 def stop_cond(_, y, __, e, c, s, ix):
-    """returns the time derivative of RH, following eq. 7.22 in Rogers & Yau book;
-    the value is used to detect maximal saturation stopping point"""
-    ρ, ρ_vs, __, ___, dq_v__dt = e.ode_helper(y, e, c, s, ix)
+    """returns the time derivative of RH, following eq. 7.22 in Rogers & Yau book
+    (eneralised with dry/full air density choice); the value is used to detect
+    maximal saturation stopping point"""
+    ρx, ρ_vs, __, ___, dq_v__dt = e.ode_helper(y, e, c, s, ix)
     q1 = (c.eps * c.l_v * c.g / c.R_d / c.c_pd / y[ix.T] - c.g / c.R_d) / y[ix.T]
-    q2 = ρ * (1 / ρ_vs + c.eps * c.l_v**2 / y[ix.p] / y[ix.T] / c.c_pd)
+    q2 = ρx * (1 / ρ_vs + c.eps * c.l_v**2 / y[ix.px] / y[ix.T] / c.c_pd)
     return q1 * s.w + q2 * dq_v__dt
 
 
@@ -368,8 +403,9 @@ def initial_condition(e, c, s, ix):
     cmn = {"c": c, "T": s.T_0}
     rh = e.RH(
         q_v=s.q_t,
-        ρ_d=e.ρ_d(p_d=s.p_0, c=c, T=e.T_v(c, T=s.T_0, q_v=s.q_t))
-        / (1 + s.q_t),  # NOTE ignoring water content of aerosol
+        ρ_d=e.ρ_d(
+            px=s.px_0, c=c, T=s.T_0, q_v=s.q_t
+        ),  # NOTE ignoring water content of aerosol
         ρ_vs=e.ρ_v(p_v=e.p_vs(**cmn), **cmn),
     )
     cmn |= {"s": s}
@@ -381,13 +417,13 @@ def initial_condition(e, c, s, ix):
     assert all(root.success)
 
     y0 = np.empty(ix.size)
-    y0[ix.p] = s.p_0
+    y0[ix.px] = s.px_0
     y0[ix.T] = s.T_0
     y0[ix.x] = e.x(c, r_w=root.x)
     return y0
 
 
-def solve(*, c, s, ix, y0, stop_at_s_max, method, rtol):
+def solve(*, c, s, ix, eqp, y0, stop_at_s_max, method, rtol):
     """performs time integration using SciPy's interface to LSODA"""
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
         sol = scipy.integrate.solve_ivp(

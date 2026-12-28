@@ -18,7 +18,7 @@ from ccnact import (
     DimensionalAnalysis,
     cfg_ccn,
     constants,
-    eqp,
+    equations,
     initial_condition,
     ode_rhs,
     parcel,
@@ -41,34 +41,38 @@ def test_constants(ctx):
         _ = constants()
 
 
-def test_ode_rhs():
+@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
+def test_ode_rhs(hydrostatics):
     """checks unit correctness in the ODE definition"""
     with DimensionalAnalysis():
         # Arrange
         c, si = constants()
-        _, ix, s = cfg_ccn(c, si)
+        eqp = equations(hydrostatics=hydrostatics)
+        _, ix, s = cfg_ccn(c, si, eqp)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p] *= si.Pa
+        y[ix.px] *= si.Pa
 
         # Act
         rhs = ode_rhs(None, y, [np.nan] * ix.size, eqp, c, s, ix)
 
         # Assert
         assert rhs[ix.T].check("[temperature] / [time]")
-        assert rhs[ix.p].check("[pressure] / [time]")
+        assert rhs[ix.px].check("[pressure] / [time]")
         assert all(x.check("1 / [time]") for x in rhs[ix.x])
 
 
-def test_stop_cond():
+@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
+def test_stop_cond(hydrostatics):
     """checks unit correctness in the stopping condition definition"""
     with DimensionalAnalysis():
         # Arrange
         c, si = constants()
-        _, ix, s = cfg_ccn(c, si)
+        eqp = equations(hydrostatics=hydrostatics)
+        _, ix, s = cfg_ccn(c, si, eqp)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p] *= si.Pa
+        y[ix.px] *= si.Pa
 
         # Act
         drh_dt = stop_cond(None, y, [np.nan] * ix.size, eqp, c, s, ix)
@@ -86,25 +90,34 @@ def test_dimensional_analysis():
     assert "Cannot convert from 'kelvin' ([temperature]) to" in str(excinfo.value)
 
 
-def test_case_from_the_paper():
+@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
+def test_case_from_the_paper(hydrostatics):
     """reproduces simulation from the GMD paper draft asserting on the final values"""
     c, si = constants()
-    _, ix, s = cfg_ccn(c, si)
-    y0 = initial_condition(eqp, c, s, ix)
-    sol = solve(c=c, s=s, ix=ix, y0=y0, stop_at_s_max=False, method="LSODA", rtol=1e-5)
+    eqp = equations(hydrostatics=hydrostatics)
+    _, ix, s = cfg_ccn(c, si, eqp)
+    sol = solve(
+        c=c,
+        s=s,
+        ix=ix,
+        y0=initial_condition(eqp, c, s, ix),
+        stop_at_s_max=False,
+        method="LSODA",
+        rtol=1e-5,
+        eqp=eqp,
+    )
 
     with DimensionalAnalysis():
         c, si = constants()
-        _, ix, s = cfg_ccn(c, si)
+        _, ix, s = cfg_ccn(c, si, eqp)
 
-        p = sol.y[ix.p] * si.Pa
         temp = sol.y[ix.T] * si.K
         r_w = eqp.r_w(c, x=sol.y[ix.x])
         q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
         rh = eqp.RH(
             q_v=q_v,
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=temp), T=temp),
-            ρ_d=eqp.ρ_d(c, p_d=p, T=eqp.T_v(c, T=temp, q_v=q_v)) / (1 + q_v),
+            ρ_d=eqp.ρ_d(c, px=sol.y[ix.px] * si.Pa, T=temp, q_v=q_v),
         )
         r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :], κ=s.κ[:, None])
 
@@ -116,7 +129,7 @@ def test_case_from_the_paper():
         f"{min(rh):.2g~}"
         == f"{inspect.signature(cfg_ccn).parameters["RH"].default:.2g}"
     )
-    assert f"{max(rh - 1):.2g~}" == "0.0017"
+    assert f"{max(rh - 1):.2g~}" == "0.0016" if hydrostatics == "dry" else "0.0017"
     assert f"{n_a.to(u := si.cm**-3):.4g~}" == "1091 / cm ** 3"
     assert f"{err.to(u):.3g~}" == "182 / cm ** 3"
 
