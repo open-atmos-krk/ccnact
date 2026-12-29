@@ -1,3 +1,5 @@
+"""sampling methods for particle size distributions"""
+
 import numpy as np
 
 

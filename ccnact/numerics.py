@@ -1,3 +1,6 @@
+"""state vector initialisation (dry -> wet radius equilibration) and
+ODE integration logic based on SciPy library routines"""
+
 import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.optimize.elementwise import find_root
@@ -30,6 +33,7 @@ def initial_condition(e, c, s, ix):
     return y0
 
 
+# pylint: disable=too-many-arguments
 def solve(*, c, s, ix, eqp, y0, stop_at_s_max, method, rtol):
     """performs time integration using SciPy's interface to LSODA"""
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
