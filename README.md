@@ -44,7 +44,6 @@ The last five points were the key motivating factors for the development -
     <img 
         src="https://github.com/open-atmos-krk/ccnact/releases/download/tip/raw_state.png" 
         alt="example simulation output"
-        width="75%"
     />
 </p>
 
