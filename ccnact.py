@@ -12,7 +12,6 @@ used within tests, by default all computations are done on pure floats).
 
 import math
 from collections import namedtuple
-from functools import Placeholder, partial
 from importlib.metadata import PackageNotFoundError, version
 from typing import Iterable, Optional
 

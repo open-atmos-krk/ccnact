@@ -1,6 +1,4 @@
 import time
-from functools import Placeholder, partial
-
 import numpy as np
 import scipy
 
@@ -20,8 +18,8 @@ def test_analytical_jacobian_against_scipy():
     # act
     res = scipy.differentiate.jacobian(
         lambda x: np.apply_along_axis(
-            partial(
-                ode_rhs, _, Placeholder, np.empty(shape=ix.size), eqp, c, s, ix, None
+            lambda y: ode_rhs(
+                _, y, np.empty(shape=ix.size), eqp, c, s, ix, None
             ),
             axis=0,
             arr=x,
