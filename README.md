@@ -61,7 +61,7 @@ help(parcel)
 ```
 <!-- BEGIN AUTO-GENERATED HELP -->
 ```text
-Help on function parcel in module ccnact:
+Help on function parcel in module ccnact.parcel:
 
 parcel(
     *,

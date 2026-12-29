@@ -8,19 +8,10 @@ import numpy as np
 import pytest
 import scipy
 
-from ccnact import (
-    SI,
-    DimensionalAnalysis,
-    cfg_ccn,
-    constants,
-    equations,
-    initial_condition,
-    log_linear_sample,
-    ode_rhs,
-    parcel,
-    solve,
-    stop_cond,
-)
+from ccnact.numerics import initial_condition, solve, stop_cond
+from ccnact.parcel import cfg_ccn, parcel
+from ccnact.physics import SI, DimensionalAnalysis, constants, equations, ode_rhs
+from ccnact.sampling import log_linear_sample
 
 
 @pytest.mark.parametrize(
