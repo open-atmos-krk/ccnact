@@ -54,6 +54,7 @@ def parcel(
     stop_at_s_max: bool = False,
     method: str = "LSODA",
     rtol: float = 1e-5,
+    sampling: str = "quantile",
     output_time=False,
     output_n_aer_stp=False,
     output_n_act_stp=False,
@@ -84,6 +85,9 @@ def parcel(
     - `n_stp`: volume concentration (per mode) at standard temperature (T = 15℃)
         and pressure (p = 1013.25 hPa) and RH=0
     - `n_vol`: volume concentration (per mode) at temperature `T` and pressure `p`
+    - `sampling`: "quantile" or "loglinear" determines the sampling method
+    - `hydrostatics`: "dry" or "moist" to select if the hydrostatic balance
+        applies to dry to total pressure
     """
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
@@ -118,6 +122,7 @@ def parcel(
         nt=nt,
         dt=dt or 1 * si.s,
         p=p,
+        sampling=sampling,
     )
     y0 = initial_condition(eqp, c, s, ix)
     sol = solve(
@@ -179,10 +184,15 @@ def cfg_ccn(
     kappa=(0.7,),
     nt=150,
     dt=1,
+    sampling="quantile",
 ):
     """returns a tuple of (internally used): config dict, indices namedtuple
     and setup namedtuple; the default function arguments match the setup
     used in the GMD draft"""
+    if (n_per_mode := n_sd // len(kappa)) * len(kappa) != n_sd:
+        raise ValueError("n_sd must be a multiple of len(kappa)")
+    assert sampling in ("quantile", "loglinear")
+
     v_m3_stp = 1
     cfg = {
         "dist": tuple(
@@ -196,9 +206,17 @@ def cfg_ccn(
         "Δv_m3_stp": v_m3_stp,
         "n_sd": n_sd,
     }
-    cfg["r_d"], cfg["ξ"], cfg["κ"] = quantile_sample(
-        dist=cfg["dist"], n_sd=cfg["n_sd"], norm=cfg["norm"], kappa=kappa
+
+    cfg["κ"] = np.concatenate(tuple(np.full(n_sd // len(kappa), k) for k in kappa))
+    cfg["r_d"], cfg["ξ"] = {
+        "quantile": quantile_sample,
+        "loglinear": log_linear_sample,
+    }[sampling](
+        dist=cfg["dist"],
+        n_per_mode=n_per_mode,
+        norm=cfg["norm"],
     )
+
     e = RH * eqp.p_vs(c, T * si.K)
     q_t = c.eps * e / (p * si.Pa - e)
     return (
@@ -234,24 +252,47 @@ def cfg_ccn(
     )
 
 
-def quantile_sample(*, dist, n_sd, norm, kappa):
+def quantile_sample(*, dist, n_per_mode, norm):
     """samples muti-mode lognormal size distribution on `n_sd` size sections
     with a uniform-in-multiplicity-per-mode layout, in which each mode is
     represented with `n_sd // len(dist)` super-particles"""
-    n_modes = len(dist)
-    n_per_mode = n_sd // n_modes
-    if n_per_mode * n_modes != n_sd:
-        raise ValueError("n_sd must be a multiple of len(dist)")
     q = (np.arange(n_per_mode) + 0.5) / n_per_mode
     return (
-        np.concatenate(tuple(dist[m].ppf(q) for m in range(n_modes))),
+        np.concatenate(tuple(d.ppf(q) for d in dist)),
         np.concatenate(
-            tuple(
-                np.full(n_per_mode, norm[m] / n_per_mode, dtype=np.int64)
-                for m in range(n_modes)
-            )
+            tuple(np.full(n_per_mode, n / n_per_mode, dtype=np.int64) for n in norm)
         ),
-        np.concatenate(tuple(np.full(n_per_mode, kappa[m]) for m in range(n_modes))),
+    )
+
+
+def log_linear_sample(*, dist, n_per_mode, norm):
+    """deterministic sampling with logarithmic bin layout"""
+    n_modes = len(dist)
+
+    medians = tuple(d.ppf(0.5) for d in dist)
+
+    for d in dist:
+        assert d.dist.name == "lognorm"
+    sigmas = tuple(np.exp(d.args[0]) for d in dist)
+
+    r_per_mode = np.logspace(
+        start=np.log10(min(medians) / (10 * min(sigmas))),
+        stop=np.log10(max(medians) * 10 * max(sigmas)),
+        num=n_per_mode + 1,
+    )
+    ksi_all_modes = np.concatenate(
+        tuple(
+            [
+                norm[m] * (dist[m].cdf(b) - dist[m].cdf(a))
+                for a, b in zip(r_per_mode[:-1], r_per_mode[1:])
+            ]
+            for m in range(n_modes)
+        )
+    )
+    assert 0.98 * sum(norm) < sum(ksi_all_modes) < 1.02 * sum(norm)
+    return (
+        np.tile(np.sqrt(r_per_mode[:-1] * r_per_mode[1:]), n_modes),
+        ksi_all_modes,
     )
 
 
@@ -388,7 +429,7 @@ def ode_rhs(_, y, dy__dt, e, c, s, ix):
 
 def stop_cond(_, y, __, e, c, s, ix):
     """returns the time derivative of RH, following eq. 7.22 in Rogers & Yau book
-    (eneralised with dry/full air density choice); the value is used to detect
+    (generalised with dry/full air density choice); the value is used to detect
     maximal saturation stopping point"""
     ρx, ρ_vs, __, ___, dq_v__dt = e.ode_helper(y, e, c, s, ix)
     q1 = (c.eps * c.l_v * c.g / c.R_d / c.c_pd / y[ix.T] - c.g / c.R_d) / y[ix.T]
