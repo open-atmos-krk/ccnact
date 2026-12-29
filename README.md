@@ -1,6 +1,7 @@
 # ☁️  [KISS](https://en.wikipedia.org/wiki/KISS_principle) SciPy-based [CCN](https://en.wikipedia.org/wiki/Cloud_condensation_nuclei) activation model
 
 [![PyPI version](https://badge.fury.io/py/ccnact.svg)](https://pypi.org/project/ccnact)
+[![Coverage Status](https://codecov.io/gh/open-atmos-krk/ccnact/branch/main/graph/badge.svg)](https://app.codecov.io/gh/open-atmos-krk/ccnact)    
 
 ## 📌 overview
 
