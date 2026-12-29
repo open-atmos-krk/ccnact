@@ -16,7 +16,6 @@ on:
 
 jobs:
   precommit:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -31,7 +30,6 @@ jobs:
           pre-commit run --all-files --show-diff-on-failure
 
   pytest:
-    if: github.event_name == 'pull_request'
     needs: precommit
 
     runs-on: ${{ matrix.os }}
