@@ -51,7 +51,25 @@ jobs:
       - run: pip install -e .
       - run: python -We -c "from ccnact import parcel"
       - run: pip install -e .[dev]
-      - run: pytest -We
+      - run: pytest -We 
+
+      # running pytest includes execution of notebooks and generation of SVG figures, hence we can use it for the README
+      - name: Upload example plot as an artifact
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw_state.svg
+          path: raw_state.svg
+          archive: false
+        
+      - name: Upload example plot to tip release
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: tip
+          prerelease: true
+          files: |
+            raw_state.svg
 
   package:
     runs-on: ubuntu-latest

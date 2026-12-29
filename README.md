@@ -39,6 +39,15 @@ The last five points were the key motivating factors for the development -
   [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/open-atmos-krk/ccnact/blob/main/examples/raw_state.ipynb) 
   [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/open-atmos-krk/ccnact.git/main?urlpath=lab/tree/examples/raw_state.ipynb)
 
+
+<p align="center">
+    <img 
+        src="https://github.com/open-atmos-krk/ccnact/releases/download/tip/raw_state.svg" 
+        alt="example simulation output"
+        width="75%"
+    />
+</p>
+
 ## 💻 notes for users
 
 To install the package, try: `pip install ccnact`
