@@ -1,4 +1,4 @@
-"""state vector initialisation (dry -> wet radius equilibration) and
+"""state vector initialization (dry -> wet radius equilibration) and
 ODE integration logic based on SciPy library routines"""
 
 import numpy as np
