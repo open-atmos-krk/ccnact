@@ -59,8 +59,8 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
-          name: raw_state.svg
-          path: raw_state.svg
+          name: raw_state.png
+          path: raw_state.png
           archive: false
         
       - name: Upload example plot to tip release
@@ -70,7 +70,7 @@ jobs:
           tag_name: tip
           prerelease: true
           files: |
-            raw_state.svg
+            raw_state.png
 
   package:
     runs-on: ubuntu-latest
