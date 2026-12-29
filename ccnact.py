@@ -17,6 +17,7 @@ from typing import Iterable, Optional
 
 import numpy as np
 import pint
+import pint_lite
 import scipy
 from scipy.optimize import elementwise as scipy_optimize_elementwise
 
@@ -398,57 +399,9 @@ def solve(*, c, s, ix, y0, stop_at_s_max, method, rtol):
     return sol
 
 
-def _fake(si_unit):
-    return (1.0 * si_unit).to_base_units().magnitude
-
-
-class FakeUnitRegistry:  # pylint: disable=too-few-public-methods
-    """a mock of pint.UnitRegistry() with a subset of the API, but working on pure floats"""
-
-    def __init__(self, si):
-        self.dimensionless = 1.0
-        for prefix in ("nano", "micro", "milli", "centi", "deci", "", "hecto", "kilo"):
-            for unit in (
-                "metre",
-                "meter",
-                "gram",
-                "mole",
-                "joule",
-                "kelvin",
-                "second",
-                "minute",
-                "pascal",
-                "litre",
-                "liter",
-                "hour",
-                "newton",
-            ):
-                self.__setattr__(prefix + unit, _fake(si.__getattr__(prefix + unit)))
-                self.__setattr__(
-                    prefix + unit + "s", _fake(si.__getattr__(prefix + unit + "s"))
-                )
-
-        for prefix in ("n", "u", "m", "c", "d", "", "h", "k"):
-            for unit in (
-                "m",
-                "g",
-                "mol",
-                "J",
-                "K",
-                "s",
-                "min",
-                "day",
-                "Pa",
-                "l",
-                "h",
-                "bar",
-                "N",
-            ):
-                self.__setattr__(prefix + unit, _fake(si.__getattr__(prefix + unit)))
-
-
 PINT_SI = pint.UnitRegistry()
-SI = FakeUnitRegistry(PINT_SI)
+PLTE_SI = pint_lite.distill(PINT_SI)
+SI = PLTE_SI
 
 
 class DimensionalAnalysis:
@@ -460,4 +413,4 @@ class DimensionalAnalysis:
 
     def __exit__(*_):  # pylint: disable=no-method-argument,no-self-argument
         global SI
-        SI = FakeUnitRegistry(PINT_SI)
+        SI = PLTE_SI

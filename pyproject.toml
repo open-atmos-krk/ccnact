@@ -29,7 +29,8 @@ classifiers = [
 
 dependencies = [
     "SciPy>=1.17.1",
-    "Pint"
+    "Pint",
+    "pint-lite"
 ]
 
 [project.optional-dependencies]
