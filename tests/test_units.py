@@ -217,6 +217,48 @@ def test_dry_radii_output_and_quantile_sampling_logic(
     np.testing.assert_array_equal(output.dry_radii, r_d_init)
 
 
+@pytest.mark.parametrize("nt", (0, 1, 6, 7, 10))
+def test_wet_radii_time_and_act_output(
+    nt, basic_arguments, basic_1mode_args, n_stp_1mode, helper_args
+):
+    """Testing returned wet radii, time and activated droplets in output"""
+    # arrange
+
+    # act
+    output = parcel(
+        **basic_arguments,
+        **basic_1mode_args,
+        **n_stp_1mode,
+        RH=helper_args["RH"],
+        T=helper_args["T"],
+        dt=(length_scale := 100 * SI.m),
+        nt=nt * SI.m / length_scale,
+        output_time=True,
+        output_wet_radii=True,
+        output_act_flag=True,
+    )
+
+    print(output.time)
+    print(output.wet_radii)
+    print(output.act_flag)
+
+    # assert # TODO: test contents of returned arrays
+    assert len(output.wet_radii) == basic_arguments["n_bins"]
+    assert len(output.act_flag) == basic_arguments["n_bins"]
+
+    np.testing.assert_approx_equal(
+        desired=0.0,
+        actual=output.time[0],
+        significant=10,
+    )
+    np.testing.assert_approx_equal(
+        desired=nt,
+        actual=output.time[-1],
+        significant=10,
+    )  # TODO: for 1 run of test result was different after 10th significant, check needed
+    # np.testing.assert_array_equal()
+
+
 def test_temperature(basic_arguments, basic_1mode_args, helper_args, n_stp_1mode):
     """
     Checks if temperature array returned by simulation, after zero time steps,
