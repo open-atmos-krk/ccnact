@@ -270,7 +270,10 @@ def log_linear_sample(*, dist, n_per_mode, norm):
     n_modes = len(dist)
 
     medians = tuple(d.ppf(0.5) for d in dist)
-    sigmas = tuple(np.exp(d.args[0]) for d in dist)  # TODO: assumes lognormal
+
+    for d in dist:
+        assert d.dist.name == "lognorm"
+    sigmas = tuple(np.exp(d.args[0]) for d in dist)
 
     r_per_mode = np.logspace(
         start=np.log10(min(medians) / (10 * min(sigmas))),
