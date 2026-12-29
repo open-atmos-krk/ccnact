@@ -18,6 +18,7 @@ from ccnact import (
     constants,
     eqp,
     initial_condition,
+    log_linear_sample,
     ode_rhs,
     parcel,
     solve,
@@ -140,14 +141,6 @@ def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes)
     )
     np.testing.assert_approx_equal(actual=max(output.RH), desired=1.002026)
     np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
-
-    from matplotlib import (  # this is just temporary # pylint: disable=import-outside-toplevel
-        pyplot,
-    )
-
-    print(output.RH)
-    pyplot.plot(output.RH)
-    pyplot.show()
     np.testing.assert_approx_equal(max(output.RH), 1.002026)
     np.testing.assert_approx_equal(output.n_act_stp, 220e6)
 
@@ -283,6 +276,70 @@ def test_quantile_sample_multiple_kappas(n_sd, basic_2modes_args):
             )
         )
     )
+
+
+@pytest.mark.parametrize("n_per_mode", (2, 22, 44))
+@pytest.mark.parametrize(
+    "meanr, gstdv, n_stp",
+    (((1e-6, 1e-5), (1.5, 1.6), (1000, 100)), ((1e-6,), (1.4,), (666,))),
+)
+def test_log_linear_sampling(n_per_mode, meanr, gstdv, n_stp):
+    """checks for output array lengths, log-linearity of x
+    and for match against input parameters"""
+    # arrange
+    n_sd = n_per_mode * len(n_stp)
+    v_m3_stp = 1
+    dist = tuple(
+        scipy.stats.lognorm(  # dry CCN spectrum
+            s := math.log(gstdv[m]),
+            scale=(meanr[m]) / math.exp((s**2) / 2),
+        )
+        for m in range(len(n_stp))
+    )
+    norm = tuple(n_stp[m] * v_m3_stp for m in range(len(n_stp)))
+
+    # act
+    x, y = log_linear_sample(dist=dist, n_per_mode=n_per_mode, norm=norm)
+
+    # assert
+    assert len(x) == len(y) == n_sd
+
+    for m in range(len(dist)):
+        np.testing.assert_array_almost_equal(
+            actual=(
+                delta_log_x := np.diff(np.log(x[m * n_per_mode : (m + 1) * n_per_mode]))
+            ),
+            desired=delta_log_x[0],
+        )
+
+    np.testing.assert_approx_equal(
+        actual=sum(y),
+        desired=sum(norm),
+        significant=6,
+    )
+
+    meanr_actual = np.average(x, weights=y)
+    gstdv_actual = np.exp(
+        np.sqrt(
+            np.average(np.log(x) ** 2, weights=y)
+            - np.average(np.log(x), weights=y) ** 2
+        )
+    )
+    if len(dist) == 1:
+        np.testing.assert_approx_equal(
+            desired=meanr[0],
+            actual=meanr_actual,
+            significant=np.log(n_sd),
+        )
+        np.testing.assert_approx_equal(
+            desired=gstdv[0],
+            actual=gstdv_actual,
+            significant=np.log(n_sd) / 2,
+        )
+    else:
+        assert meanr == tuple(sorted(meanr))
+        assert meanr[0] < np.average(x, weights=y) < meanr[-1]
+        assert max(gstdv) < gstdv_actual < 2 * max(gstdv)
 
 
 class TestExampleBasics:

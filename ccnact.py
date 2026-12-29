@@ -247,35 +247,32 @@ def quantile_sample(*, dist, n_per_mode, norm):
     )
 
 
-def log_linear_sample(dist, n_per_mode, norm):
+def log_linear_sample(*, dist, n_per_mode, norm):
     """deterministic sampling with logarithmic bin layout"""
     n_modes = len(dist)
 
     medians = tuple(d.ppf(0.5) for d in dist)
     sigmas = tuple(np.exp(d.args[0]) for d in dist)  # TODO: assumes lognormal
 
-    log_r_min = np.log10(min(medians) / (10 * min(sigmas)))
-    log_r_max = np.log10(max(medians) * 10 * max(sigmas))
-    rs = np.concatenate(
-        tuple(
-            np.logspace(log_r_min, log_r_max, num=n_per_mode + 1)
-            for _ in range(n_modes)
-        )
+    r_per_mode = np.logspace(
+        start=np.log10(min(medians) / (10 * min(sigmas))),
+        stop=np.log10(max(medians) * 10 * max(sigmas)),
+        num=n_per_mode + 1,
     )
-    ksi = np.concatenate(
+    ksi_all_modes = np.concatenate(
         tuple(
             [
-                # 0.5 * (b - a) * (dist[m].pdf(a) + dist[m].pdf(b)) # TODO: remove
-                dist[m].cdf(b) - dist[m].cdf(a)
-                for a, b in zip(rs[:-1], rs[1:])
+                norm[m] * (dist[m].cdf(b) - dist[m].cdf(a))
+                for a, b in zip(r_per_mode[:-1], r_per_mode[1:])
             ]
             for m in range(n_modes)
         )
     )
-    assert sum(ksi) <= 1.01 * sum(norm)  # and sum(ksi) >= 0.98 * sum(norm)
+    print(sum(ksi_all_modes), sum(norm))
+    assert 0.98 * sum(norm) < sum(ksi_all_modes) < 1.02 * sum(norm)
     return (
-        np.sqrt(rs[:-1] * rs[1:]),
-        ksi,
+        np.tile(np.sqrt(r_per_mode[:-1] * r_per_mode[1:]), n_modes),
+        ksi_all_modes,
     )
 
 
