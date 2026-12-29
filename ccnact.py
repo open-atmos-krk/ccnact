@@ -64,14 +64,7 @@ def parcel(
     output_temperature=False,
     analytic_jacobian=0,
 ):
-    """runs a simulation for the given parameters and returns a tuple of:
-    - concentration of droplets with r_wet>r_crit at final timestep (in metre^{-3} @ STP);
-    - relative humidity (saturation) profile during the ascent (1D float array);
-    - wet radii (2D float array);
-    - time coordinate (1D float array);
-    - activation status defined by r_w>r_c condition (2D Boolea array);
-    """
-    runs a simulation for the given parameters and returns a `namedtuple` composed
+    """runs a simulation for the given parameters and returns a `namedtuple` composed
     of elements specified by the following flags (all returned values are in SI units):
     - if `output_n_act_stp` is True: volume concentration of droplets with r_wet>r_crit
         at final timestep (in metre^{-3} @ STP);
@@ -413,7 +406,7 @@ def jacobian(_, y, __, e, c, s, ix, jac):
     ρ_d, ρ_vs, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
     q_v = s.q_t - e.q_l(c, s, r_w=r_w)
     RH = e.RH(q_v=q_v, ρ_vs=ρ_vs, ρ_d=ρ_d)
-    RH_eq = e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T])
+    RH_eq = e.RH_eq(c, s, r_w, s.r_d, y[ix.T], s.κ)
 
     jac[ix.p_d, ix.p_d] = -s.w * c.g / c.R_d / y[ix.T]
     jac[ix.p_d, ix.T] = s.w * c.g * y[ix.p_d] / c.R_d / y[ix.T] ** 2
