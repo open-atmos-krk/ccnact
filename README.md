@@ -14,7 +14,7 @@ It features moving-sectional/particle-resolved aerosol-cloud microphysics repres
 - 🌪️ capability of resolving aerosol activation, deactivation, drop growth, evaporation and ripening
 - 📈 mulit-modal lognormal (using [SciPy's stats routines](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.lognorm.html)) spectrum specification (concentration at STP)
 - 🔌 portable across platforms and architectures (CI on Linux, macOS & Windows, on Intel & ARM CPUs)
-- ⚙️ single-function interface allowing to modify every single constant, and returning a tuple of:
+- ⚙️ single-function interface allowing to modify every single constant, and returning a namedtuple with user-defined elements such as:
   - concentration of activated droplets (at STP)
   - relative humidity (saturation) along the ascent (1D array)
   - wet radii for all sections/particles (2D array)
@@ -22,7 +22,7 @@ It features moving-sectional/particle-resolved aerosol-cloud microphysics repres
 - 🧩 effective interfacing options for [Matlab](https://www.mathworks.com/help/matlab/call-python-libraries.html), [IDL](https://www.nv5geospatialsoftware.com/docs/Python.html), [Julia](https://github.com/JuliaPy/PythonCall.jl), etc 
 - ⚖️ unit-aware implemetation using [Pint](https://pint.readthedocs.io/) (dimensional analysis enabled for tests only)
 - 🚀 subsecond execution times for common parameter settings
-- 🔗 [KISS design](https://en.wikipedia.org/wiki/KISS_principle): depends on [SciPy](https://scipy.org/), [NumPy](https://numpy.org/) & [Pint](https://pint.readthedocs.io/) only; single ~500 LOC file (physics + setup + tests)
+- 🔗 [KISS design](https://en.wikipedia.org/wiki/KISS_principle): depends on [SciPy](https://scipy.org/), [NumPy](https://numpy.org/), [Pint](https://pint.readthedocs.io/) & [pint-lite](https://pypi.org/p/pint-lite) only; single ~400 LOC file (physics + setup) + tests
 
 The last five points were the key motivating factors for the development -
   the project originated from a search for a simple, lightweight (in dependencies) and fast 
