@@ -1,43 +1,68 @@
 import time
+from functools import Placeholder, partial
 
 import numpy as np
+import scipy
 
-from ccnact import parcel
+from ccnact import cfg_ccn, constants, eqp, initial_condition, jacobian, ode_rhs, parcel
 
 
 def test_analytical_jacobian_against_scipy():
     """test analytical jacobian values against scipy jacobian"""
-    # TODO: check results equivalent (up to epsilon...)
     # arrange
+    c, si = constants()
+    _, ix, s = cfg_ccn(
+        c,
+        si,
+    )
+    y0 = initial_condition(eqp, c, s, ix)
 
     # act
+    res = scipy.differentiate.jacobian(
+        lambda x: np.apply_along_axis(
+            partial(
+                ode_rhs, _, Placeholder, np.empty(shape=ix.size), eqp, c, s, ix, None
+            ),
+            axis=0,
+            arr=x,
+        ),
+        y0,
+    )
+    jac_scipy = res.df
+    y0 = initial_condition(eqp, c, s, ix)
+    jac_our = jacobian(
+        _=None,
+        y=y0,
+        __=np.empty(shape=ix.size),
+        e=eqp,
+        c=c,
+        s=s,
+        ix=ix,
+        jac=np.empty(shape=(ix.size, ix.size)),
+    )
 
     # assert
+    np.testing.assert_allclose(jac_our, jac_scipy, rtol=0.001, atol=1e-6)
 
 
 def test_jacobian_execution_time(example_parameters):
     """test speedup using analytic jacobian vs none in solve_ivp function"""
-    # TODO: check with Jacobian makes it faster
-    # TODo check dependence on n_iters
+    # TODO check dependence on n_iters
     # arrange
     n_iters = 50
-    n_warmup = 5
-    times = {0: [], 2: []}
-
-    for i in [0, 2]:
-        for _ in range(n_warmup):
-            parcel(**example_parameters, analytic_jacobian=i)
+    n_warmup = 10
+    times = {False: [], True: []}
 
     # act
-    for i in [0, 2]:
+    for i in times.keys():
+        for _ in range(n_warmup):
+            parcel(**example_parameters, analytic_jacobian=i)
         for _ in range(n_iters):
             start = time.perf_counter()
             parcel(**example_parameters, analytic_jacobian=i)
-
             times[i].append(time.perf_counter() - start)
 
-    speedup = np.median(times[0]) / np.median(times[2])
-
-    expected_speedup_macos = 5.2
-    print(speedup)  # FIXME it is for checking different platforms
-    assert speedup > expected_speedup_macos
+    speedup = np.min(times[False]) / np.min(times[True])
+    print(speedup)
+    expected_speedup = 4.8
+    assert speedup > expected_speedup

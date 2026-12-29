@@ -355,6 +355,9 @@ def jacobian(_, y, __, e, c, s, ix, jac):
     In this case, an (n+2) x (n+2) matrix is returned
     where n is the number of size sections, and +2
     stems from two gas state variables (e.g., T, p).
+
+    Parameters:
+        jac: placeholder for jacobian matrix calculated inside this function
     """
 
     ρ_d, ρ_vs, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
@@ -362,7 +365,6 @@ def jacobian(_, y, __, e, c, s, ix, jac):
     RH = e.RH(q_v=q_v, ρ_vs=ρ_vs, ρ_d=ρ_d)
     RH_eq = e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T])
 
-    # TODO AJ assert abs(jac[ix.p_d, ix.p_d] old - jac[ix.p_d, ix.p_d] new) < eps
     jac[ix.p_d, ix.p_d] = -s.w * c.g / c.R_d / y[ix.T]
     jac[ix.p_d, ix.T] = s.w * c.g * y[ix.p_d] / c.R_d / y[ix.T] ** 2
     jac[ix.p_d, ix.x] = 0
@@ -414,33 +416,15 @@ def jacobian(_, y, __, e, c, s, ix, jac):
     return jac
 
 
-def jacobian_scipy(_, y, __, e, c, s, ix, jac):
-    res = scipy.differentiate.jacobian(
-        lambda x: np.apply_along_axis(
-            partial(ode_rhs, _, Placeholder, __, e, c, s, ix, jac), axis=0, arr=x
-        ),
-        y,
-    )
-    jac = res.df
-    return jac
-
-
 def solve(*, c, s, ix, y0, stop_at_s_max, method, rtol, analytic_jacobian=0):
-    """performs time integration using SciPy's interface to LSODA
-    analytic_jacobian:
-        - 0: when False
-        - 1: scipy jacobian
-        - 2: our analytical jacobian
-    #TODO set only two options for analytical jacobian: True and False
-    """
+    """performs time integration using SciPy's interface to LSODA"""
     with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-        if analytic_jacobian == 0:
-            jac = None
-        elif analytic_jacobian == 1:
-            jac = jacobian_scipy
-        else:
+        if analytic_jacobian:
             jac = jacobian
-
+            placeholder = np.empty(shape=(ix.size, ix.size))
+        else:
+            jac = None
+            placeholder = None
         sol = scipy.integrate.solve_ivp(
             ode_rhs,
             (0, s.t_max),
@@ -451,7 +435,7 @@ def solve(*, c, s, ix, y0, stop_at_s_max, method, rtol, analytic_jacobian=0):
                 c,
                 s,
                 ix,
-                np.empty(shape=(ix.size, ix.size)) if analytic_jacobian != 0 else None,
+                placeholder,
             ),
             method=method,
             rtol=rtol,
