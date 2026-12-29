@@ -11,8 +11,8 @@ from open_atmos_jupyter_utils import notebook_vars
 
 from ccnact import SI
 
-
 # pylint:disable=missing-function-docstring
+
 
 @pytest.fixture(scope="session", name="nb_vars_basics")
 @staticmethod
@@ -21,6 +21,7 @@ def variables_fixture_basics():
         file=Path(__file__).parent.parent / "examples" / "basics.ipynb", plot=False
     )
 
+
 @pytest.fixture(scope="session", name="nb_vars_raw_state")
 @staticmethod
 def variables_fixture_raw_state():
@@ -28,14 +29,17 @@ def variables_fixture_raw_state():
         file=Path(__file__).parent.parent / "examples" / "raw_state.ipynb", plot=False
     )
 
+
 @staticmethod
-def test_raw_state_nb(nb_vars_raw_state):
+def test_raw_state_nb(nb_vars_raw_state):  # pylint:disable=unused-argument
     pass  # TODO
+
 
 @pytest.mark.parametrize("var", ("s_max", "n_act"))
 @staticmethod
 def test_monotonic_vars(nb_vars_basics, var):
     assert all(np.diff(nb_vars_basics[var])) > 0
+
 
 @pytest.mark.parametrize(
     "var, index, value",
@@ -50,6 +54,7 @@ def test_monotonic_vars(nb_vars_basics, var):
 def test_check_values(nb_vars_basics, var, index, value):
     np.testing.assert_approx_equal(nb_vars_basics[var][index], value, significant=5)
 
+
 @pytest.mark.xfail(
     platform.system() == "Darwin" and platform.machine() == "x86_64",
     reason="GitHub workers performance seem to vary",
@@ -59,6 +64,7 @@ def test_check_values(nb_vars_basics, var, index, value):
 @staticmethod
 def test_no_regression_in_walltime(nb_vars_basics):
     assert nb_vars_basics["wall_time"] < 15 * SI.s
+
 
 @staticmethod
 def test_concurrent(nb_vars_basics):
