@@ -1,6 +1,7 @@
 # ☁️  [KISS](https://en.wikipedia.org/wiki/KISS_principle) SciPy-based [CCN](https://en.wikipedia.org/wiki/Cloud_condensation_nuclei) activation model
 
 [![PyPI version](https://badge.fury.io/py/ccnact.svg)](https://pypi.org/project/ccnact)
+[![Coverage Status](https://codecov.io/gh/open-atmos-krk/ccnact/branch/main/graph/badge.svg)](https://app.codecov.io/gh/open-atmos-krk/ccnact)    
 
 ## 📌 overview
 
@@ -44,7 +45,6 @@ The last five points were the key motivating factors for the development -
     <img 
         src="https://github.com/open-atmos-krk/ccnact/releases/download/tip/raw_state.png" 
         alt="example simulation output"
-        width="75%"
     />
 </p>
 
