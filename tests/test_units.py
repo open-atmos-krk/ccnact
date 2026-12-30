@@ -143,6 +143,7 @@ def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes)
         rho_l=1000,
         D_v=2.5e-05,
         stop_at_s_max=stop_at_s_max,
+        analytic_jacobian=False,
     )
     np.testing.assert_approx_equal(actual=max(output.RH), desired=1.00203)
     np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)

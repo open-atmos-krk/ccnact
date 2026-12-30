@@ -88,7 +88,7 @@ parcel(
     D_v: float = None,
     stop_at_s_max: bool = False,
     method: str = 'LSODA',
-    rtol: float = 1e-05,
+    rtol: float = 0.0001,
     sampling: str = 'quantile',
     output_time=False,
     output_n_aer_stp=False,
@@ -98,7 +98,8 @@ parcel(
     output_wet_radii=False,
     output_dry_radii=False,
     output_temperature=False,
-    hydrostatics='moist'
+    hydrostatics='moist',
+    analytic_jacobian=False
 )
     runs a simulation for the given parameters and returns a `namedtuple` composed
     of elements specified by the following flags (all returned values are in SI units):
@@ -113,7 +114,8 @@ parcel(
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);
-    - if `output_temperature` is True: temperature profile (1D float array).
+    - if `output_temperature` is True: temperature profile (1D float array);
+    - if `analytic_jacobian` is True:
 
     parameters:
     - `n_stp`: volume concentration (per mode) at standard temperature (T = 15℃)
