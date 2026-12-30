@@ -99,7 +99,8 @@ parcel(
     output_dry_radii=False,
     output_multiplicity=False,
     output_temperature=False,
-    hydrostatics='moist'
+    work_var='total pressure',
+    energy_var='temperature'
 )
     runs a simulation for the given parameters and returns a `namedtuple` composed
     of elements specified by the following flags (all returned values are in SI units):
@@ -123,8 +124,10 @@ parcel(
         and pressure (p = 1013.25 hPa) and RH=0
     - `n_vol`: volume concentration (per mode) at temperature `T` and pressure `p`
     - `sampling`: "quantile" or "loglinear" determines the sampling method
-    - `hydrostatics`: "dry" or "moist" to select if the hydrostatic balance
+    - `work_var`: "dry pressure" or "total pressure" to select if the hydrostatic balance
         applies to dry to total pressure
+    - `energy_var`: "temperature" or "saturation" to select if the energy conservation
+        is expressed in terms of temperature or saturation ratio
 
 ```
 <!-- END AUTO-GENERATED HELP -->

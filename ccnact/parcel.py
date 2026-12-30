@@ -52,7 +52,8 @@ def parcel(
     output_dry_radii=False,
     output_multiplicity=False,
     output_temperature=False,
-    hydrostatics="moist",
+    work_var="total pressure",
+    energy_var="temperature",
 ):
     """
     runs a simulation for the given parameters and returns a `namedtuple` composed
@@ -77,14 +78,17 @@ def parcel(
         and pressure (p = 1013.25 hPa) and RH=0
     - `n_vol`: volume concentration (per mode) at temperature `T` and pressure `p`
     - `sampling`: "quantile" or "loglinear" determines the sampling method
-    - `hydrostatics`: "dry" or "moist" to select if the hydrostatic balance
+    - `work_var`: "dry pressure" or "total pressure" to select if the hydrostatic balance
         applies to dry to total pressure
+    - `energy_var`: "temperature" or "saturation" to select if the energy conservation
+        is expressed in terms of temperature or saturation ratio
     """
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
 
-    assert hydrostatics in ("moist", "dry")
-    eqp = equations(hydrostatics)
+    assert work_var in ("total pressure", "dry pressure")
+    assert energy_var in ("temperature", "saturation")
+    eqp = equations(work_var=work_var, energy_var=energy_var)
 
     assert n_stp is None or n_vol is None
     if n_vol is not None:
@@ -128,7 +132,7 @@ def parcel(
     )
 
     output = {}
-    T = sol.y[ix.T] * si.K
+    T = eqp.T(sol.y[ix.ex]) * si.K
     r_w = eqp.r_w(c, x=sol.y[ix.x])
     q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
     if output_temperature:
@@ -221,7 +225,7 @@ def cfg_ccn(
                 ix := {
                     "x": slice(0, cfg["n_sd"]),
                     "px": cfg["n_sd"],
-                    "T": cfg["n_sd"] + 1,
+                    "ex": cfg["n_sd"] + 1,
                     "size": cfg["n_sd"] + 2,
                 }
             ),
@@ -234,7 +238,7 @@ def cfg_ccn(
                     "t_max": nt * dt * si.s,  # temporal extent
                     "q_t": q_t,  # total water
                     "w": w * si.m / si.s,  # updraft speed
-                    "T_0": T * si.K,  # initial temp.
+                    "ex_0": eqp.ex(T=T * si.K),  # initial temp.
                     "κ": cfg["κ"],  # hygroscopicity
                     "σ_w": sigma * si.J / si.m**2,  # surf tension coef.
                     "m_d": cfg["Δv_m3_stp"] * si.m**3 * c.ρ_stp,

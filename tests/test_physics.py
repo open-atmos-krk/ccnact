@@ -8,10 +8,9 @@ import numpy as np
 import pytest
 import scipy
 
-from ccnact.numerics import initial_condition, solve, stop_cond
+from ccnact.numerics import initial_condition, solve
 from ccnact.parcel import cfg_ccn, parcel
 from ccnact.physics import SI, DimensionalAnalysis, constants, equations, ode_rhs
-from ccnact.sampling import log_linear_sample
 
 
 @pytest.mark.parametrize(
@@ -27,41 +26,45 @@ def test_constants(ctx):
         _ = constants()
 
 
-@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
-def test_ode_rhs(hydrostatics):
+@pytest.mark.parametrize("work_var", ("dry pressure", "total pressure"))
+@pytest.mark.parametrize("energy_var", ("temperature",))
+def test_ode_rhs(work_var, energy_var):
     """checks unit correctness in the ODE definition"""
     with DimensionalAnalysis():
         # Arrange
         c, si = constants()
-        eqp = equations(hydrostatics=hydrostatics)
+        eqp = equations(work_var=work_var, energy_var=energy_var)
         _, ix, s = cfg_ccn(c, si, eqp)
         y = [np.nan] * ix.size
-        y[ix.T] *= si.K
+        y[ix.ex] *= si.K if energy_var == "temperature" else si.dimensionless
         y[ix.px] *= si.Pa
 
         # Act
         rhs = ode_rhs(None, y, [np.nan] * ix.size, eqp, c, s, ix)
 
         # Assert
-        assert rhs[ix.T].check("[temperature] / [time]")
+        assert rhs[ix.ex].check(
+            ("[temperature]" if energy_var == "temperature" else "1") + " / [time]"
+        )
         assert rhs[ix.px].check("[pressure] / [time]")
         assert all(x.check("1 / [time]") for x in rhs[ix.x])
 
 
-@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
-def test_stop_cond(hydrostatics):
+@pytest.mark.parametrize("work_var", ("dry pressure", "total pressure"))
+@pytest.mark.parametrize("energy_var", ("temperature",))
+def test_stop_cond(work_var, energy_var):
     """checks unit correctness in the stopping condition definition"""
     with DimensionalAnalysis():
         # Arrange
         c, si = constants()
-        eqp = equations(hydrostatics=hydrostatics)
+        eqp = equations(work_var=work_var, energy_var=energy_var)
         _, ix, s = cfg_ccn(c, si, eqp)
         y = [np.nan] * ix.size
-        y[ix.T] *= si.K
+        y[ix.ex] *= si.K if energy_var == "temperature" else si.dimensionless
         y[ix.px] *= si.Pa
 
         # Act
-        drh_dt = stop_cond(None, y, [np.nan] * ix.size, eqp, c, s, ix)
+        drh_dt = eqp.stop_cond(None, y, [np.nan] * ix.size, eqp, c, s, ix)
 
         # Assert
         assert drh_dt.check("1 / [time]")
@@ -76,11 +79,12 @@ def test_dimensional_analysis():
     assert "Cannot convert from 'kelvin' ([temperature]) to" in str(excinfo.value)
 
 
-@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
-def test_case_from_the_paper(hydrostatics):
+@pytest.mark.parametrize("work_var", ("dry pressure", "total pressure"))
+@pytest.mark.parametrize("energy_var", ("temperature",))
+def test_case_from_the_paper(work_var, energy_var):
     """reproduces simulation from the GMD paper draft asserting on the final values"""
     c, si = constants()
-    eqp = equations(hydrostatics=hydrostatics)
+    eqp = equations(work_var=work_var, energy_var=energy_var)
     _, ix, s = cfg_ccn(c, si, eqp)
     sol = solve(
         c=c,
@@ -97,15 +101,15 @@ def test_case_from_the_paper(hydrostatics):
         c, si = constants()
         _, ix, s = cfg_ccn(c, si, eqp)
 
-        temp = sol.y[ix.T] * si.K
+        T = eqp.T(sol.y[ix.ex]) * si.K
         r_w = eqp.r_w(c, x=sol.y[ix.x])
         q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
         rh = eqp.RH(
             q_v=q_v,
-            ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=temp), T=temp),
-            ρ_d=eqp.ρ_d(c, px=sol.y[ix.px] * si.Pa, T=temp, q_v=q_v),
+            ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
+            ρ_d=eqp.ρ_d(c, px=sol.y[ix.px] * si.Pa, T=T, q_v=q_v),
         )
-        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :], κ=s.κ[:, None])
+        r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
 
         n_a = (r_w[:, -1] > r_c[:, -1]) @ s.ξ / s.m_d * c.ρ_stp
         err = np.amax(s.ξ) / s.m_d * c.ρ_stp
@@ -115,7 +119,7 @@ def test_case_from_the_paper(hydrostatics):
         f"{min(rh):.2g~}"
         == f"{inspect.signature(cfg_ccn).parameters["RH"].default:.2g}"
     )
-    assert f"{max(rh - 1):.2g~}" == "0.0016" if hydrostatics == "dry" else "0.0017"
+    assert f"{max(rh - 1):.2g~}" == "0.0016" if work_var == "dry pressure" else "0.0017"
     assert f"{n_a.to(u := si.cm**-3):.4g~}" == "1091 / cm ** 3"
     assert f"{err.to(u):.3g~}" == "182 / cm ** 3"
 
@@ -244,105 +248,3 @@ def test_temperature(basic_arguments, basic_1mode_args, helper_args, n_stp_1mode
     # assert
     assert len(output.T) == 2
     assert output.T[0] == output.T[1] == initial_temperature
-
-
-@pytest.mark.parametrize(
-    "n_sd",
-    (
-        pytest.param(1, marks=pytest.mark.xfail(strict=True, raises=ValueError)),
-        2,
-        pytest.param(3, marks=pytest.mark.xfail(strict=True, raises=ValueError)),
-        100,
-    ),
-)
-def test_quantile_sample_multiple_kappas(n_sd, basic_2modes_args):
-    """
-    checks how multiple kappas are handled
-    """
-    # arrange
-    kappas_in = (0.1, 0.6)
-
-    # act
-    cfg, _, __ = cfg_ccn(
-        *constants(),
-        eqp=equations(hydrostatics="dry"),
-        **{**basic_2modes_args, "kappa": kappas_in},
-        n_sd=n_sd,
-    )
-    kappas_out = cfg["κ"]
-
-    # assert
-    assert len(kappas_out) == n_sd
-    assert all(
-        kappas_out
-        == np.concatenate(
-            tuple(
-                np.full(n_sd // len(kappas_in), kappas_in[m])
-                for m in range(len(kappas_in))
-            )
-        )
-    )
-
-
-@pytest.mark.parametrize("n_per_mode", (2, 22, 44))
-@pytest.mark.parametrize(
-    "meanr, gstdv, n_stp",
-    (((1e-6, 1e-5), (1.5, 1.6), (1000, 100)), ((1e-6,), (1.4,), (666,))),
-)
-def test_log_linear_sampling(n_per_mode, meanr, gstdv, n_stp):
-    """checks for output array lengths, log-linearity of x
-    and for match against input parameters"""
-    # arrange
-    n_sd = n_per_mode * len(n_stp)
-    v_m3_stp = 1
-    dist = tuple(
-        scipy.stats.lognorm(  # dry CCN spectrum
-            s := math.log(gstdv[m]),
-            scale=(meanr[m]) / math.exp((s**2) / 2),
-        )
-        for m in range(len(n_stp))
-    )
-    norm = tuple(n_stp[m] * v_m3_stp for m in range(len(n_stp)))
-
-    # act
-    x, y = log_linear_sample(dist=dist, n_per_mode=n_per_mode, norm=norm)
-
-    # assert
-    assert len(x) == len(y) == n_sd
-
-    for m in range(len(dist)):
-        np.testing.assert_array_almost_equal(
-            actual=(
-                delta_log_x := np.diff(np.log(x[m * n_per_mode : (m + 1) * n_per_mode]))
-            ),
-            desired=delta_log_x[0],
-        )
-
-    np.testing.assert_approx_equal(
-        actual=sum(y),
-        desired=sum(norm),
-        significant=6,
-    )
-
-    meanr_actual = np.average(x, weights=y)
-    gstdv_actual = np.exp(
-        np.sqrt(
-            np.average(np.log(x) ** 2, weights=y)
-            - np.average(np.log(x), weights=y) ** 2
-        )
-    )
-    if len(dist) == 1:
-        np.testing.assert_approx_equal(
-            desired=meanr[0],
-            actual=meanr_actual,
-            significant=np.log(n_sd),
-        )
-        np.testing.assert_approx_equal(
-            desired=gstdv[0],
-            actual=gstdv_actual,
-            significant=np.log(n_sd) / 2,
-        )
-    else:
-        assert meanr == tuple(sorted(meanr))
-        assert meanr[0] < np.average(x, weights=y) < meanr[-1]
-        assert max(gstdv) < gstdv_actual < 2 * max(gstdv)

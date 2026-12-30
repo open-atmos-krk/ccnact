@@ -6,7 +6,7 @@ import numpy as np
 def quantile_sample(*, dist, n_per_mode, norm):
     """deterministic sampling of muti-mode lognormal size distribution on `n_sd` size sections
     with a uniform-in-multiplicity-per-mode layout, in which each mode is
-    represented with `n_sd // len(dist)` super-particles"""
+    represented with `n_per_mode` super-particles"""
     q = (np.arange(n_per_mode) + 0.5) / n_per_mode
     return (
         np.concatenate(tuple(d.ppf(q) for d in dist)),
@@ -20,14 +20,10 @@ def log_linear_sample(*, dist, n_per_mode, norm):
     """deterministic sampling with logarithmic bin layout"""
     n_modes = len(dist)
 
-    q_min = 0.5 / n_per_mode
-    q_max = 1.0 - q_min
+    q_min = 0.0001
+    q_max = 0.9999
 
-    quantiles = tuple(
-        q
-        for d in dist
-        for q in (d.ppf(q_min), d.ppf(q_max))
-    )
+    quantiles = tuple(q for d in dist for q in (d.ppf(q_min), d.ppf(q_max)))
 
     r_per_mode = np.logspace(
         start=np.log10(min(quantiles)),

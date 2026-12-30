@@ -5,17 +5,16 @@ import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.optimize.elementwise import find_root
 
-from ccnact.physics import ode_rhs, stop_cond
+from ccnact.physics import ode_rhs
 
 
 def initial_condition(e, c, s, ix):
-    """returns a state vector with wet radii in equilibrium with the dry radii"""
-    cmn = {"c": c, "T": s.T_0}
+    """returns a state vector with wet radii in equilibrium with the dry radii
+    ignoring water content of aerosol"""
+    cmn = {"c": c, "T": e.T(ex=s.ex_0)}
     rh = e.RH(
         q_v=s.q_t,
-        ρ_d=e.ρ_d(
-            px=s.px_0, c=c, T=s.T_0, q_v=s.q_t
-        ),  # NOTE ignoring water content of aerosol
+        ρ_d=e.ρ_d(px=s.px_0, **cmn, q_v=s.q_t),
         ρ_vs=e.ρ_v(p_v=e.p_vs(**cmn), **cmn),
     )
     cmn |= {"s": s}
@@ -31,7 +30,7 @@ def initial_condition(e, c, s, ix):
 
     y0 = np.empty(ix.size)
     y0[ix.px] = s.px_0
-    y0[ix.T] = s.T_0
+    y0[ix.ex] = s.ex_0
     y0[ix.x] = e.x(c, r_w=roots.x)
     return y0
 
@@ -47,7 +46,7 @@ def solve(*, c, s, ix, eqp, y0, stop_at_s_max, method, rtol):
             args=(np.empty(ix.size), eqp, c, s, ix),
             method=method,
             rtol=rtol,
-            events=stop_cond if stop_at_s_max else None,
+            events=eqp.stop_cond if stop_at_s_max else None,
         )
     assert sol.success, sol.message
     return sol
