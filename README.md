@@ -21,9 +21,9 @@ It features moving-sectional/particle-resolved aerosol-cloud microphysics repres
   - wet radii for all sections/particles (2D array)
   - time values (1D array)
 - 🧩 effective interfacing options for [Matlab](https://www.mathworks.com/help/matlab/call-python-libraries.html), [IDL](https://www.nv5geospatialsoftware.com/docs/Python.html), [Julia](https://github.com/JuliaPy/PythonCall.jl), etc 
-- ⚖️ unit-aware implemetation using [Pint](https://pint.readthedocs.io/) (dimensional analysis enabled for tests only)
+- ⚖️ unit-aware implementation using [Pint](https://pint.readthedocs.io/) (dimensional analysis enabled for tests only)
 - 🚀 subsecond execution times for common parameter settings
-- 🔗 [KISS design](https://en.wikipedia.org/wiki/KISS_principle): depends on [SciPy](https://scipy.org/), [NumPy](https://numpy.org/), [Pint](https://pint.readthedocs.io/) & [pint-lite](https://pypi.org/p/pint-lite) only; single ~400 LOC file (physics + setup) + tests
+- 🔗 [KISS design](https://en.wikipedia.org/wiki/KISS_principle): depends on [SciPy](https://scipy.org/), [NumPy](https://numpy.org/), [Pint](https://pint.readthedocs.io/) & [pint-lite](https://pypi.org/p/pint-lite) only; ~500 LOC file codebase + comprehensive unit and functional test suite
 
 The last five points were the key motivating factors for the development -
   the project originated from a search for a simple, lightweight (in dependencies) and fast 
@@ -61,7 +61,7 @@ help(parcel)
 ```
 <!-- BEGIN AUTO-GENERATED HELP -->
 ```text
-Help on function parcel in module ccnact:
+Help on function parcel in module ccnact.parcel:
 
 parcel(
     *,

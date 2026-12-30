@@ -8,19 +8,10 @@ import numpy as np
 import pytest
 import scipy
 
-from ccnact import (
-    SI,
-    DimensionalAnalysis,
-    cfg_ccn,
-    constants,
-    equations,
-    initial_condition,
-    log_linear_sample,
-    ode_rhs,
-    parcel,
-    solve,
-    stop_cond,
-)
+from ccnact.numerics import initial_condition, solve, stop_cond
+from ccnact.parcel import cfg_ccn, parcel
+from ccnact.physics import SI, DimensionalAnalysis, constants, equations, ode_rhs
+from ccnact.sampling import log_linear_sample
 
 
 @pytest.mark.parametrize(
@@ -149,8 +140,8 @@ def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes)
         l_v=2500712,
         g=9.80665,
         c_pd=1004.6,
-        rho_l=1,
-        D_v=2.26e-05,
+        rho_l=1000,
+        D_v=2.5e-05,
         stop_at_s_max=stop_at_s_max,
     )
     np.testing.assert_approx_equal(actual=max(output.RH), desired=1.00203)

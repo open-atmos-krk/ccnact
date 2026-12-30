@@ -20,15 +20,14 @@ with contextlib.redirect_stdout(buffer):
     help(parcel)
 help_text = buffer.getvalue()
 
-# Wrap output in a Markdown code block
-generated = f"\n```text\n{help_text}```\n"
+MARKDOWN = f"\n```text\n{help_text}```\n"
 
 pattern = re.compile(
     re.escape(START) + r".*?" + re.escape(END),
     re.DOTALL,
 )
 
-replacement = f"{START}{generated}{END}"
+replacement = f"{START}{MARKDOWN}{END}"
 
 readme = README.read_text()
 
