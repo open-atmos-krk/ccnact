@@ -41,7 +41,7 @@ def parcel(
     D_v: float = None,
     stop_at_s_max: bool = False,
     method: str = "LSODA",
-    rtol: float = 1e-4,
+    rtol: float = 1e-5,
     sampling: str = "quantile",
     output_time=False,
     output_n_aer_stp=False,
@@ -68,8 +68,7 @@ def parcel(
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);
-    - if `output_temperature` is True: temperature profile (1D float array);
-    - if `analytic_jacobian` is True:
+    - if `output_temperature` is True: temperature profile (1D float array).
 
     parameters:
     - `n_stp`: volume concentration (per mode) at standard temperature (T = 15℃)
