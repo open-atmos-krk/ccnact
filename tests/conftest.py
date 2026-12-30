@@ -4,7 +4,7 @@ fixture definitions for pytest
 
 import pytest
 
-from ccnact import SI
+from ccnact.physics import SI
 
 
 @pytest.fixture(name="basic_arguments")

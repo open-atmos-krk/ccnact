@@ -2,9 +2,11 @@ import time
 import numpy as np
 import scipy
 
-from ccnact import cfg_ccn, constants, eqp, initial_condition, jacobian, ode_rhs, parcel
+from ccnact.numerics import initial_condition, jacobian
+from ccnact.parcel import cfg_ccn, parcel
+from ccnact.physics import constants, equations, ode_rhs
 
-
+eqp = equations(hydrostatics="dry")
 def test_analytical_jacobian_against_scipy():
     """test analytical jacobian values against scipy jacobian"""
     # arrange
@@ -12,6 +14,7 @@ def test_analytical_jacobian_against_scipy():
     _, ix, s = cfg_ccn(
         c,
         si,
+        eqp
     )
     y0 = initial_condition(eqp, c, s, ix)
 
@@ -19,7 +22,7 @@ def test_analytical_jacobian_against_scipy():
     res = scipy.differentiate.jacobian(
         lambda x: np.apply_along_axis(
             lambda y: ode_rhs(
-                _, y, np.empty(shape=ix.size), eqp, c, s, ix, None
+                _, y, np.empty(shape=ix.size), eqp, c, s, ix
             ),
             axis=0,
             arr=x,

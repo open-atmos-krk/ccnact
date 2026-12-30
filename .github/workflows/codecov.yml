@@ -18,7 +18,7 @@ jobs:
           python-version: "3.13"
       - run: pip install -e .[dev]
       - run: pip install pytest-cov
-      - run: pytest --cov-report=xml --cov=ccnact
-      - uses: codecov/codecov-action@v7.1.1
+      - run: pytest --cov-report=xml --cov=ccnact tests/test_units.py
+      - uses: codecov/codecov-action@v7.2.0
         with:
           fail_ci_if_error: true

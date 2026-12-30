@@ -16,7 +16,6 @@ on:
 
 jobs:
   precommit:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -31,16 +30,18 @@ jobs:
           pre-commit run --all-files --show-diff-on-failure
 
   pytest:
-    if: github.event_name == 'pull_request'
     needs: precommit
-
-    runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm]
 
+    runs-on: ${{ matrix.os }}
+
+    permissions:
+      contents: write
+    
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,7 +52,25 @@ jobs:
       - run: pip install -e .
       - run: python -We -c "from ccnact import parcel"
       - run: pip install -e .[dev]
-      - run: pytest -We
+      - run: pytest -We 
+
+      # running pytest includes execution of notebooks and generation of SVG figures, hence we can use it for the README
+      - name: Upload example plot as an artifact
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: raw_state.png
+          path: raw_state.png
+          archive: false
+        
+      - name: Upload example plot to tip release
+        if: matrix.os == 'ubuntu-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: tip
+          prerelease: true
+          files: |
+            raw_state.png
 
   package:
     runs-on: ubuntu-latest

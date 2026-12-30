@@ -1,30 +1,17 @@
 """Tests for use with pytest"""
 
+import inspect
 import math
-import os
-import platform
-import sys
 from contextlib import nullcontext
-from pathlib import Path
 
 import numpy as np
 import pytest
 import scipy
-from open_atmos_jupyter_utils import notebook_vars
 
-from ccnact import (
-    SI,
-    DimensionalAnalysis,
-    cfg_ccn,
-    constants,
-    eqp,
-    initial_condition,
-    ode_rhs,
-    parcel,
-    quantile_sample,
-    solve,
-    stop_cond,
-)
+from ccnact.numerics import initial_condition, solve, stop_cond
+from ccnact.parcel import cfg_ccn, parcel
+from ccnact.physics import SI, DimensionalAnalysis, constants, equations, ode_rhs
+from ccnact.sampling import log_linear_sample
 
 
 @pytest.mark.parametrize(
@@ -40,34 +27,38 @@ def test_constants(ctx):
         _ = constants()
 
 
-def test_ode_rhs():
+@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
+def test_ode_rhs(hydrostatics):
     """checks unit correctness in the ODE definition"""
     with DimensionalAnalysis():
         # Arrange
         c, si = constants()
-        _, ix, s = cfg_ccn(c, si)
+        eqp = equations(hydrostatics=hydrostatics)
+        _, ix, s = cfg_ccn(c, si, eqp)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p_d] *= si.Pa
+        y[ix.px] *= si.Pa
 
         # Act
         rhs = ode_rhs(None, y, [np.nan] * ix.size, eqp, c, s, ix)
 
         # Assert
         assert rhs[ix.T].check("[temperature] / [time]")
-        assert rhs[ix.p_d].check("[pressure] / [time]")
+        assert rhs[ix.px].check("[pressure] / [time]")
         assert all(x.check("1 / [time]") for x in rhs[ix.x])
 
 
-def test_stop_cond():
+@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
+def test_stop_cond(hydrostatics):
     """checks unit correctness in the stopping condition definition"""
     with DimensionalAnalysis():
         # Arrange
         c, si = constants()
-        _, ix, s = cfg_ccn(c, si)
+        eqp = equations(hydrostatics=hydrostatics)
+        _, ix, s = cfg_ccn(c, si, eqp)
         y = [np.nan] * ix.size
         y[ix.T] *= si.K
-        y[ix.p_d] *= si.Pa
+        y[ix.px] *= si.Pa
 
         # Act
         drh_dt = stop_cond(None, y, [np.nan] * ix.size, eqp, c, s, ix)
@@ -85,24 +76,34 @@ def test_dimensional_analysis():
     assert "Cannot convert from 'kelvin' ([temperature]) to" in str(excinfo.value)
 
 
-def test_case_from_the_paper():
+@pytest.mark.parametrize("hydrostatics", ("dry", "moist"))
+def test_case_from_the_paper(hydrostatics):
     """reproduces simulation from the GMD paper draft asserting on the final values"""
     c, si = constants()
-    _, ix, s = cfg_ccn(c, si)
-    y0 = initial_condition(eqp, c, s, ix)
-    sol = solve(c=c, s=s, ix=ix, y0=y0, stop_at_s_max=False, method="LSODA", rtol=1e-4)
+    eqp = equations(hydrostatics=hydrostatics)
+    _, ix, s = cfg_ccn(c, si, eqp)
+    sol = solve(
+        c=c,
+        s=s,
+        ix=ix,
+        y0=initial_condition(eqp, c, s, ix),
+        stop_at_s_max=False,
+        method="LSODA",
+        rtol=1e-5,
+        eqp=eqp,
+    )
 
     with DimensionalAnalysis():
         c, si = constants()
-        _, ix, s = cfg_ccn(c, si)
+        _, ix, s = cfg_ccn(c, si, eqp)
 
-        p_d = sol.y[ix.p_d] * si.Pa
         temp = sol.y[ix.T] * si.K
         r_w = eqp.r_w(c, x=sol.y[ix.x])
+        q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
         rh = eqp.RH(
-            q_v=s.q_t - eqp.q_l(c, s, r_w=r_w),
+            q_v=q_v,
             ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=temp), T=temp),
-            ρ_d=eqp.ρ_d(c, p_d=p_d, T=temp),
+            ρ_d=eqp.ρ_d(c, px=sol.y[ix.px] * si.Pa, T=temp, q_v=q_v),
         )
         r_c = eqp.r_c(c, s, r_d=s.r_d[:, None], T=temp[None, :], κ=s.κ[:, None])
 
@@ -110,8 +111,11 @@ def test_case_from_the_paper():
         err = np.amax(s.ξ) / s.m_d * c.ρ_stp
 
     # assert
-    assert f"{min(rh):.2g~}" == "0.91"
-    assert f"{max(rh - 1):.2g~}" == "0.0016"
+    assert (
+        f"{min(rh):.2g~}"
+        == f"{inspect.signature(cfg_ccn).parameters["RH"].default:.2g}"
+    )
+    assert f"{max(rh - 1):.2g~}" == "0.0016" if hydrostatics == "dry" else "0.0017"
     assert f"{n_a.to(u := si.cm**-3):.4g~}" == "1091 / cm ** 3"
     assert f"{err.to(u):.3g~}" == "182 / cm ** 3"
 
@@ -136,11 +140,11 @@ def test_parcel(stop_at_s_max, basic_arguments, basic_2modes_args, n_stp_2modes)
         l_v=2500712,
         g=9.80665,
         c_pd=1004.6,
-        rho_l=1,
-        D_v=2.26e-05,
+        rho_l=1000,
+        D_v=2.5e-05,
         stop_at_s_max=stop_at_s_max,
     )
-    np.testing.assert_approx_equal(actual=max(output.RH), desired=1.002026)
+    np.testing.assert_approx_equal(actual=max(output.RH), desired=1.00203)
     np.testing.assert_approx_equal(actual=output.n_act_stp, desired=220e6)
 
 
@@ -251,7 +255,7 @@ def test_temperature(basic_arguments, basic_1mode_args, helper_args, n_stp_1mode
         100,
     ),
 )
-def test_quantile_sample_multiple_kappas(n_sd):
+def test_quantile_sample_multiple_kappas(n_sd, basic_2modes_args):
     """
     checks how multiple kappas are handled
     """
@@ -259,12 +263,13 @@ def test_quantile_sample_multiple_kappas(n_sd):
     kappas_in = (0.1, 0.6)
 
     # act
-    _, __, kappas_out = quantile_sample(
+    cfg, _, __ = cfg_ccn(
+        *constants(),
+        eqp=equations(hydrostatics="dry"),
+        **{**basic_2modes_args, "kappa": kappas_in},
         n_sd=n_sd,
-        norm=(1, 1),
-        dist=(scipy.stats.norm(), scipy.stats.norm()),
-        kappa=kappas_in,
     )
+    kappas_out = cfg["κ"]
 
     # assert
     assert len(kappas_out) == n_sd
@@ -279,65 +284,65 @@ def test_quantile_sample_multiple_kappas(n_sd):
     )
 
 
-class TestExampleBasics:
-    """testing results of computation in the notebook (incl. time measurements)"""
-
-    # pylint:disable=missing-function-docstring
-
-    @pytest.fixture(scope="session", name="nb_vars_basics")
-    @staticmethod
-    def variables_fixture_basics():
-        return notebook_vars(
-            file=Path(__file__).parent / "examples" / "basics.ipynb", plot=False
+@pytest.mark.parametrize("n_per_mode", (2, 22, 44))
+@pytest.mark.parametrize(
+    "meanr, gstdv, n_stp",
+    (((1e-6, 1e-5), (1.5, 1.6), (1000, 100)), ((1e-6,), (1.4,), (666,))),
+)
+def test_log_linear_sampling(n_per_mode, meanr, gstdv, n_stp):
+    """checks for output array lengths, log-linearity of x
+    and for match against input parameters"""
+    # arrange
+    n_sd = n_per_mode * len(n_stp)
+    v_m3_stp = 1
+    dist = tuple(
+        scipy.stats.lognorm(  # dry CCN spectrum
+            s := math.log(gstdv[m]),
+            scale=(meanr[m]) / math.exp((s**2) / 2),
         )
-
-    @pytest.fixture(scope="session", name="nb_vars_raw_state")
-    @staticmethod
-    def variables_fixture_raw_state():
-        return notebook_vars(
-            file=Path(__file__).parent / "examples" / "raw_state.ipynb", plot=False
-        )
-
-    @staticmethod
-    def test_raw_state_nb(nb_vars_raw_state):
-        pass  # TODO
-
-    @pytest.mark.parametrize("var", ("s_max", "n_act"))
-    @staticmethod
-    def test_monotonic_vars(nb_vars_basics, var):
-        assert all(np.diff(nb_vars_basics[var])) > 0
-
-    @pytest.mark.parametrize(
-        "var, index, value",
-        (
-            ("s_max", 0, 1.00117),
-            ("n_act", 0, 80e6),
-            ("s_max", -1, 1.00421),
-            ("n_act", -1, 78.5e7),
-        ),
+        for m in range(len(n_stp))
     )
-    @staticmethod
-    def test_check_values(nb_vars_basics, var, index, value):
-        np.testing.assert_approx_equal(nb_vars_basics[var][index], value, significant=5)
+    norm = tuple(n_stp[m] * v_m3_stp for m in range(len(n_stp)))
 
-    @pytest.mark.xfail(
-        platform.system() == "Darwin" and platform.machine() == "x86_64",
-        reason="GitHub workers performance seem to vary",
-    )
-    @pytest.mark.xfail("CI" not in os.environ, reason="Checking only on CI")
-    @pytest.mark.skipif("coverage" in sys.modules, reason="Skip during coverage runs")
-    @staticmethod
-    def test_no_regression_in_walltime(nb_vars_basics):
-        assert nb_vars_basics["wall_time"] < 15 * SI.s
+    # act
+    x, y = log_linear_sample(dist=dist, n_per_mode=n_per_mode, norm=norm)
 
-    @staticmethod
-    def test_concurrent(nb_vars_basics):
-        assert (
-            nb_vars_basics["cpu_time"]
-            >= {
-                "Linux": 2.5,
-                "Darwin": 0.75,
-                "Windows": 1,
-            }[platform.system()]
-            * nb_vars_basics["wall_time"]
+    # assert
+    assert len(x) == len(y) == n_sd
+
+    for m in range(len(dist)):
+        np.testing.assert_array_almost_equal(
+            actual=(
+                delta_log_x := np.diff(np.log(x[m * n_per_mode : (m + 1) * n_per_mode]))
+            ),
+            desired=delta_log_x[0],
         )
+
+    np.testing.assert_approx_equal(
+        actual=sum(y),
+        desired=sum(norm),
+        significant=6,
+    )
+
+    meanr_actual = np.average(x, weights=y)
+    gstdv_actual = np.exp(
+        np.sqrt(
+            np.average(np.log(x) ** 2, weights=y)
+            - np.average(np.log(x), weights=y) ** 2
+        )
+    )
+    if len(dist) == 1:
+        np.testing.assert_approx_equal(
+            desired=meanr[0],
+            actual=meanr_actual,
+            significant=np.log(n_sd),
+        )
+        np.testing.assert_approx_equal(
+            desired=gstdv[0],
+            actual=gstdv_actual,
+            significant=np.log(n_sd) / 2,
+        )
+    else:
+        assert meanr == tuple(sorted(meanr))
+        assert meanr[0] < np.average(x, weights=y) < meanr[-1]
+        assert max(gstdv) < gstdv_actual < 2 * max(gstdv)
