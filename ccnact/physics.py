@@ -1,3 +1,8 @@
+"""
+constants, formulae and dimensional-analysis logic
+"""
+
+# pylint: disable=too-many-arguments,too-many-positional-arguments
 from collections import namedtuple
 
 import numpy as np
@@ -14,16 +19,16 @@ class DimensionalAnalysis:
     """context manager enabling true Pint unit checks in tests"""
 
     def __enter__(*_):  # pylint: disable=no-method-argument,no-self-argument
-        global SI
+        global SI  # pylint: disable=global-statement
         SI = PINT_SI
 
     def __exit__(*_):  # pylint: disable=no-method-argument,no-self-argument
-        global SI
+        global SI  # pylint: disable=global-statement
         SI = PLTE_SI
 
 
 def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_v=None):
-    """returns a constants catalogue instantiated as a `nametuple` with default values
+    """returns a constants catalogue instantiated as a `namedtuple` with default values
     optionally replaced with values from the arguments; if run under the
     `DimensionalAnalysis` context manager, all values are instantiated as Pint quantities
     """

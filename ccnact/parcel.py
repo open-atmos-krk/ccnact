@@ -1,3 +1,9 @@
+"""
+the package facade: parcel() function
+"""
+
+# pylint:disable=too-many-arguments,too-many-locals
+
 import math
 from collections import namedtuple
 from typing import Iterable, Optional
