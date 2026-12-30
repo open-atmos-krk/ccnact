@@ -52,6 +52,7 @@ def parcel(
     output_dry_radii=False,
     output_temperature=False,
     hydrostatics="moist",
+    analytic_jacobian=False,
 ):
     """
     runs a simulation for the given parameters and returns a `namedtuple` composed
@@ -122,6 +123,7 @@ def parcel(
         stop_at_s_max=stop_at_s_max,
         method=method,
         rtol=rtol,
+        analytic_jacobian=analytic_jacobian,
     )
 
     output = {}

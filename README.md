@@ -98,7 +98,8 @@ parcel(
     output_wet_radii=False,
     output_dry_radii=False,
     output_temperature=False,
-    hydrostatics='moist'
+    hydrostatics='moist',
+    analytic_jacobian=False
 )
     runs a simulation for the given parameters and returns a `namedtuple` composed
     of elements specified by the following flags (all returned values are in SI units):
