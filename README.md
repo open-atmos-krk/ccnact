@@ -97,6 +97,7 @@ parcel(
     output_RH=False,
     output_wet_radii=False,
     output_dry_radii=False,
+    output_multiplicity=False,
     output_temperature=False,
     hydrostatics='moist'
 )
@@ -113,6 +114,8 @@ parcel(
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);
+    - if `output_multiplicity` is True: number of particles represented by a bin
+        (1D array)
     - if `output_temperature` is True: temperature profile (1D float array).
 
     parameters:
@@ -130,6 +133,11 @@ A minimal hello-world simulation can be run with:
 ```
 n_act, rh, r_w, time = parcel(...)
 ```
+
+Note that `ccnact` codebase includes multiple assertions aimed to
+safeguard against silent sampling/numerical failures. 
+One way to skip these assertions is to run Python interpretter
+with the [`-O` option](https://docs.python.org/3/using/cmdline.html#cmdoption-O).
 
 Interfacing from Matlab (using the [built-in Python bridge](https://www.mathworks.com/help/matlab/call-python-libraries.html)):
 ```matlab
