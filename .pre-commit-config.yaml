@@ -15,7 +15,6 @@ repos:
       - id: isort
         args: [--profile=black]
 
-
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
@@ -24,7 +23,7 @@ repos:
       - id: debug-statements
 
   - repo: https://github.com/pylint-dev/pylint
-    rev: v4.2.0
+    rev: v4.2.1
     hooks:
       - id: pylint
         language: system
@@ -44,5 +43,14 @@ repos:
      - id: nbqa-isort
        additional_dependencies: [isort==9.0.2]
      - id: nbqa-pylint
-       additional_dependencies: [pylint==4.2.0]
+       additional_dependencies: [pylint==4.2.1]
        args: ["--disable=missing-module-docstring,import-error,wrong-import-position"]
+
+  - repo: local
+    hooks:
+      - id: update-readme-help
+        name: Update README API documentation
+        entry: python devops/populate_readme_with_help_output.py
+        language: system
+        pass_filenames: false
+        always_run: true
