@@ -44,6 +44,7 @@ def parcel(
     output_RH=False,
     output_wet_radii=False,
     output_dry_radii=False,
+    output_multiplicity=False,
     output_temperature=False,
     hydrostatics="moist",
 ):
@@ -61,6 +62,8 @@ def parcel(
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);
+    - if `output_multiplicity` is True: number of particles represented by a bin
+        (1D array)
     - if `output_temperature` is True: temperature profile (1D float array).
 
     parameters:
@@ -146,6 +149,8 @@ def parcel(
             output["act_flag"] = act
     if output_time:
         output["time"] = sol.t * si.s
+    if output_multiplicity:
+        output["multiplicity"] = s.ξ
     return namedtuple("ccnact_output", output.keys())(**output)
 
 
@@ -198,6 +203,7 @@ def cfg_ccn(
         n_per_mode=n_per_mode,
         norm=cfg["norm"],
     )
+    assert 0.975 * sum(cfg["norm"]) < sum(cfg["ξ"]) < 1.025 * sum(cfg["norm"])
 
     e = RH * eqp.p_vs(c, T * si.K)
     q_t = c.eps * e / (p * si.Pa - e)
