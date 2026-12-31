@@ -54,6 +54,7 @@ def parcel(
     output_temperature=False,
     work_var="total pressure",
     energy_var="temperature",
+    approx="R&Y",
 ):
     """
     runs a simulation for the given parameters and returns a `namedtuple` composed
@@ -82,13 +83,16 @@ def parcel(
         applies to dry to total pressure
     - `energy_var`: "temperature" or "saturation" to select if the energy conservation
         is expressed in terms of temperature or saturation ratio
+    - `approx`: "R&Y" for Rogers and Yau approximation,  "R&W" for Rothenberg and Wang
+        approximation and "no" for no approximation
     """
 
     c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
 
     assert work_var in ("total pressure", "dry pressure")
     assert energy_var in ("temperature", "saturation")
-    eqp = equations(work_var=work_var, energy_var=energy_var)
+    assert approx in ("R&Y", "R&W", "no")
+    eqp = equations(work_var=work_var, energy_var=energy_var, approx=approx)
 
     assert n_stp is None or n_vol is None
     if n_vol is not None:

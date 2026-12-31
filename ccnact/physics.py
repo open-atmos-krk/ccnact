@@ -127,8 +127,24 @@ def equations(*, work_var, energy_var, approx="R&Y"):
         eqp["q2"] = lambda c, T, ρx, ρ_vs, px: ρx * (
             1 / ρ_vs + c.eps * c.l_v**2 / px / T / c.c_pd
         )
-    else:
-        assert False
+    if approx == "R&W":
+        M_w = 18.0 * 0.001 * SI.kg / SI.mol
+        M_a = 28.9 * 0.001 * SI.kg / SI.mol
+        eqp["q1"] = lambda c, T: (c.l_v * c.g / c.R_v / c.c_pd / T - c.g / c.R_d) / T
+        eqp["q2"] = lambda c, T, ρx, ρ_vs, p_v, px: (
+            ((p_v + px) * M_a / px / M_w) + (c.l_v**2 / c.c_pd / c.R_w / T**2)
+        )
+
+    if approx == "no":
+        R = 8.314 * SI.J / SI.K / SI.kg
+        M_w = 18.0 * 0.001 * SI.kg / SI.mol
+        eqp["q1"] = lambda c, S, T: ((S * c.l_v * c.g) / (c.c_pd * c.R_v * T**2)) + (
+            S * c.g
+        ) / (R * T)
+        eqp["q2"] = lambda c, S, T, p_vs, ρx, ρ_vs: (
+            ((1 - ρx / (ρ_vs * M_w)) / (p_vs - 2 * S))
+            + ((S * c.l_v**2) / (c.c_pd * c.R_v * T**2))
+        )
 
     if work_var == "dry pressure":
         eqp["ρ_d"] = lambda c, px, T, q_v: px / c.R_d / T
@@ -163,9 +179,9 @@ def equations(*, work_var, energy_var, approx="R&Y"):
     else:
         # eqp["ex"] = lambda T:
         # eqp["T"] = lambda ex:
-        eqp["dex__dt"] = lambda c, dpx__dt, dq_v__dt, ρx: (
-            eqp.q1(c, T) * s.w + eqp.q2(T, ρx, ρ_vs, y[ix.px]) * dq_v__dt
-        )
+        # eqp["dex__dt"] = lambda c, dpx__dt, dq_v__dt, ρx: (
+        #    eqp.q1(c, T) * s.w + eqp.q2(T, ρx, ρ_vs, y[ix.px]) * dq_v__dt
+        # )
         # eqp["stop_cond"] = drh_dt
         assert False
 
