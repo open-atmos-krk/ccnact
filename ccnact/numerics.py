@@ -25,9 +25,8 @@ def initial_condition(eqs, c, s, ix):
         args=(s.r_d, s.κ),
     )
     if not all(roots.success):
-        raise AssertionError(f"finding wet radius failed for: {
-            [f"{s.r_d[i]:.2g} m" for i, ok in enumerate(roots.success) if not ok]
-        }")
+        radii = [f"{s.r_d[i]:.2g} m" for i, ok in enumerate(roots.success) if not ok]
+        raise AssertionError(f"finding wet radius failed for: {radii}")
 
     y0 = np.empty(ix.size)
     y0[ix.px] = s.px_0
