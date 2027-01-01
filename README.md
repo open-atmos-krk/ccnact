@@ -84,7 +84,7 @@ parcel(
     l_v: float = None,
     g: float = None,
     c_pd: float = None,
-    rho_l: float = None,
+    ρ_l: float = None,
     D_v: float = None,
     stop_at_s_max: bool = False,
     method: str = 'LSODA',
@@ -97,8 +97,10 @@ parcel(
     output_RH=False,
     output_wet_radii=False,
     output_dry_radii=False,
+    output_multiplicity=False,
     output_temperature=False,
-    hydrostatics='moist'
+    work_var='total pressure',
+    energy_var='temperature'
 )
     runs a simulation for the given parameters and returns a `namedtuple` composed
     of elements specified by the following flags (all returned values are in SI units):
@@ -113,6 +115,8 @@ parcel(
     - if `output_time` is True: time coordinate (1D float array);
     - if `output_act_flag` is True: activation status defined
         by r_w>r_c condition (2D Boolean array);
+    - if `output_multiplicity` is True: number of particles represented by a bin
+        (1D array)
     - if `output_temperature` is True: temperature profile (1D float array).
 
     parameters:
@@ -120,8 +124,10 @@ parcel(
         and pressure (p = 1013.25 hPa) and RH=0
     - `n_vol`: volume concentration (per mode) at temperature `T` and pressure `p`
     - `sampling`: "quantile" or "loglinear" determines the sampling method
-    - `hydrostatics`: "dry" or "moist" to select if the hydrostatic balance
+    - `work_var`: "dry pressure" or "total pressure" to select if the hydrostatic balance
         applies to dry to total pressure
+    - `energy_var`: "temperature" or "saturation" to select if the energy conservation
+        is expressed in terms of temperature or saturation ratio
 
 ```
 <!-- END AUTO-GENERATED HELP -->
@@ -130,6 +136,11 @@ A minimal hello-world simulation can be run with:
 ```
 n_act, rh, r_w, time = parcel(...)
 ```
+
+Note that `ccnact` codebase includes multiple assertions aimed to
+safeguard against silent sampling/numerical failures. 
+One way to skip these assertions is to run Python interpretter
+with the [`-O` option](https://docs.python.org/3/using/cmdline.html#cmdoption-O).
 
 Interfacing from Matlab (using the [built-in Python bridge](https://www.mathworks.com/help/matlab/call-python-libraries.html)):
 ```matlab

@@ -1,8 +1,13 @@
 """
-constants, formulae and dimensional-analysis logic
+constants, formulae and dimensional-analysis logic; symbol naming:
+- dry-air, vapour and liquid densities: ρ_d, ρ_v, ρ_l
+- vapour mass mixing ratio: q_v := ρ_v / ρ_d
+- temperature, total pressure, vapour partial pressure: T, p, e
+- molar masses of vapour, dry air: M_v, M_d
+- specific gravity: ε = M_v / M_d
 """
 
-# pylint: disable=too-many-arguments,too-many-positional-arguments
+# pylint: disable=too-many-arguments,too-many-positional-arguments,invalid-name
 from collections import namedtuple
 
 import numpy as np
@@ -27,7 +32,7 @@ class DimensionalAnalysis:
         SI = PLTE_SI
 
 
-def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_v=None):
+def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, ρ_l=None, D_v=None):
     """returns a constants catalogue instantiated as a `namedtuple` with default values
     optionally replaced with values from the arguments; if run under the
     `DimensionalAnalysis` context manager, all values are instantiated as Pint quantities
@@ -42,7 +47,7 @@ def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_
     l_v = l_v or 2.5e6 * si.J / si.kg
     g = g or scipy.constants.g * si.m / si.s**2
     c_pd = c_pd or 1 * si.kJ / si.kg / si.K
-    rho_l = rho_l or 1 * si.kg / si.liter
+    ρ_l = ρ_l or 1 * si.kg / si.liter
     D_v = D_v or 0.25 * si.cm**2 / si.s
 
     c = namedtuple(
@@ -51,17 +56,15 @@ def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_
             tmp := {
                 "R_d": R_d,
                 "R_v": R_v,
-                "eps": R_d / R_v,
+                "ε": R_d / R_v,
                 "T_0C": zero_c,
                 "c_pd": c_pd,
                 "l_v": l_v,
                 "g": g,
-                "ρ_w": rho_l,
+                "ρ_l": ρ_l,
                 "D_v": D_v,
                 "ρ_stp": p_stp / R_d / (15 * si.K + zero_c),  # ICAO
                 "r_0": 1 * si.nm,  # for ln(r/r_0)
-                # Bolton 1980 saturation vapor pressure coeffs
-                # (https://doi.org/10.1175/1520-0493(1980)108%3C1046:TCOEPT%3E2.0.CO;2)
                 "B80_G0": 6.112 * si.hPa,
                 "B80_G1": 17.67,
                 "B80_G2": 243.5 * si.K,
@@ -71,101 +74,147 @@ def constants(*, R_d=None, R_v=None, l_v=None, g=None, c_pd=None, rho_l=None, D_
     return c, si
 
 
-def __ode_helper(y, e, c, s, ix):
-    """common calculations for ODE solution"""
-    r_w = e.r_w(c, x=y[ix.x])
-    q_v = s.q_t - e.q_l(c, s, r_w=r_w)
-    ρ_d = e.ρ_d(c, px=y[ix.px], T=y[ix.T], q_v=q_v)
-    ρ_vs = e.ρ_v(c, p_v=e.p_vs(c, T=y[ix.T]), T=y[ix.T])
-    dr_w__dt = e.dr_w__dt(
-        c,
-        r_w=r_w,
-        ρ_v=ρ_vs * e.RH(ρ_vs=ρ_vs, ρ_d=ρ_d, q_v=q_v),
-        ρ_o=ρ_vs * e.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=y[ix.T], κ=s.κ),
-    )
-    dq_v__dt = e.dq_v__dt(c, s, r_w=r_w, dr_w__dt=dr_w__dt)
-    return e.ρx(ρ_d, q_v), ρ_vs, r_w, dr_w__dt, dq_v__dt
+def virtual_temperature(c, temperature, q_v):
+    """for using dry-air equation of state for moist air"""
+    return temperature * (1 + q_v / c.ε) / (1 + q_v)
 
 
-def equations(hydrostatics):
-    """equations catalogue with a choice of dry or total pressure as the ODE var"""
-
-    def virtual_temperature(c, temperature, q_v):
-        return temperature * (1 + q_v / c.eps) / (1 + q_v)
-
-    return namedtuple(
-        "Eqs",
-        (
-            eqp := {
-                "RH_eq": lambda c, s, r_w, r_d, T, κ: (r_w**3 - r_d**3)
-                / (r_w**3 - r_d**3 * (1 - κ))
-                * np.exp(2 * s.σ_w / (c.R_v * T * c.ρ_w * r_w)),
-                "dpx__dt": lambda c, p, ρx: -p.w * ρx * c.g,
-                "dT__dt": lambda c, dpx__dt, dq_v__dt, ρx: (
-                    dpx__dt / ρx - dq_v__dt * c.l_v
-                )
-                / c.c_pd,
-                "dr_w__dt": lambda c, r_w, ρ_v, ρ_o: c.D_v / c.ρ_w * (ρ_v - ρ_o) / r_w,
-                "x": lambda c, r_w: np.log(r_w / c.r_0),
-                "r_w": lambda c, x: c.r_0 * np.exp(x),
-                "dr_w__dx": lambda r_w: r_w,
-                "ρ_d": (
-                    (lambda c, px, T, q_v: px / c.R_d / T)
-                    if hydrostatics == "dry"
-                    else (
-                        lambda c, px, T, q_v: (
-                            px / c.R_d / virtual_temperature(c, T, q_v)
-                        )
-                        / (1 + q_v)
-                    )
-                ),
-                "ρ_v": lambda c, p_v, T: p_v / c.R_v / T,
-                "p_vs": lambda c, T: c.B80_G0
-                * np.exp((c.B80_G1 * (T - c.T_0C)) / ((T - c.T_0C) + c.B80_G2)),
-                "RH": lambda q_v, ρ_vs, ρ_d: ρ_d * q_v / ρ_vs,
-                "q_l": lambda c, s, r_w: 4 / 3 * np.pi * (c.ρ_w * s.ξ @ r_w**3) / s.m_d,
-                "dq_v__dt": lambda c, s, r_w, dr_w__dt: -4
-                * np.pi
-                * (s.ξ * r_w**2 @ dr_w__dt)
-                / s.m_d
-                * c.ρ_w,
-                "r_c": lambda c, s, r_d, T, κ: (
-                    3 * κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_w))
-                )
-                ** 0.5,
-                "ρx": (
-                    (lambda ρ_d, q_v: ρ_d)
-                    if hydrostatics == "dry"
-                    else (lambda ρ_d, q_v: ρ_d * (1 + q_v))
-                ),
-                "px": (
-                    (lambda p, e: p - e) if hydrostatics == "dry" else (lambda p, e: p)
-                ),
-                "ode_helper": __ode_helper,
-            }
-        ).keys(),
-    )(**eqp)
+def p_vs(c, T):
+    """phase-equilibrium vapour pressure (solution to Clausius-Clapeyron eq.)
+    for vapour-liquid interface, based on Bolton 1980 approximation
+    (https://doi.org/10.1175/1520-0493(1980)108%3C1046:TCOEPT%3E2.0.CO;2)"""
+    return c.B80_G0 * np.exp((c.B80_G1 * (T - c.T_0C)) / ((T - c.T_0C) + c.B80_G2))
 
 
-def ode_rhs(_, y, dy__dt, e, c, s, ix):
-    """ODE system right-hand-side following eq. (13) in Arabas & Shima 2017
-    (https://doi.org/10.5194/npg-24-535-2017) but with dry/full air density
-    choice generalised"""
-    ρx, _, r_w, dr_w__dt, dq_v__dt = e.ode_helper(y, e, c, s, ix)
-    dy__dt[ix.px] = e.dpx__dt(c, s, ρx=ρx)
-    dy__dt[ix.x] = dr_w__dt / e.dr_w__dx(r_w=r_w)
-    dy__dt[ix.T] = e.dT__dt(c, dpx__dt=dy__dt[ix.px], dq_v__dt=dq_v__dt, ρx=ρx)
+def T_dew(c, e):
+    """dewpoint temperature - the inverse of p_vs"""
+    log_ratio = np.log(e / c.B80_G0)
+    return c.T_0C + (c.B80_G2 * log_ratio / (c.B80_G1 - log_ratio))
+
+
+def ideal_gas_density(T, p, R_spec):
+    """Clapeyron's equation of state for an ideal gas, expressed
+    using specific gas constant (i.e. R_spec = R / molar_mass)"""
+    return p / R_spec / T
+
+
+def equations(*, work_var, energy_var):
+    """equations catalogue with a choice of:
+    - dry or total pressure as the ODE work variable,
+    - temperature or saturation as the ODE energy variable.
+    """
+
+    eqs = {
+        "RH_eq": lambda c, s, r_w, r_d, T, κ: (r_w**3 - r_d**3)
+        / (r_w**3 - r_d**3 * (1 - κ))
+        * np.exp(2 * s.σ_w / (c.R_v * T * c.ρ_l * r_w)),
+        "dpx__dt": lambda c, p, ρx: -p.w * ρx * c.g,
+        "dr_w__dt": lambda c, r_w, ρ_v, ρ_o: c.D_v / c.ρ_l * (ρ_v - ρ_o) / r_w,
+        "x": lambda c, r_w: np.log(r_w / c.r_0),
+        "r_w": lambda c, x: c.r_0 * np.exp(x),
+        "dr_w__dx": lambda r_w: r_w,
+        "ρ_v": lambda c, p_v, T: ideal_gas_density(p=p_v, R_spec=c.R_v, T=T),
+        "p_vs": p_vs,
+        "q_l": lambda c, s, r_w: 4 / 3 * np.pi * (c.ρ_l * s.ξ @ r_w**3) / s.m_d,
+        "dq_v": lambda c, s, r_w, dr_w: -4
+        * np.pi
+        * (s.ξ * r_w**2 @ dr_w)
+        / s.m_d
+        * c.ρ_l,
+        "r_c": lambda c, s, r_d, T, κ: (
+            3 * κ * r_d**3 / (2 * s.σ_w / (c.R_v * T * c.ρ_l))
+        )
+        ** 0.5,
+        "ode_helper": __ode_helper,
+    }
+
+    eqs |= {
+        "dry pressure": {
+            "ρ_d": lambda c, px, T, q_v: ideal_gas_density(p=px, R_spec=c.R_d, T=T),
+            "ρx": lambda ρ_d, q_v: ρ_d,
+            "px": lambda p, e: p - e,
+            "e": lambda c, px, q_v: q_v * px / c.ε,
+        },
+        "total pressure": {
+            "ρ_d": lambda c, px, T, q_v: ideal_gas_density(
+                p=px, R_spec=c.R_d, T=virtual_temperature(c, T, q_v)
+            )
+            / (1 + q_v),
+            "ρx": lambda ρ_d, q_v: ρ_d * (1 + q_v),
+            "px": lambda p, e: p,
+            "e": lambda c, px, q_v: px * q_v / (q_v + c.ε),
+        },
+    }[work_var]
+
+    def q1(c, T, RH):
+        return ((RH * c.l_v * c.g) / (c.c_pd * c.R_v * T**2)) + RH * c.g / (c.R_d * T)
+
+    def q2(c, T, RH, q_v):
+        return RH * c.ε / (q_v * (q_v + c.ε)) + (RH * c.l_v**2) / (
+            c.c_pd * c.R_v * T**2
+        )
+
+    def stop_cond_T(_, y, __, eqs, c, s, ix):
+        _, _, _, dq_v__dt, T, q_v, RH = eqs.ode_helper(y, eqs, c, s, ix)
+        return q1(c, T, RH) * s.w + q2(c, T=T, RH=RH, q_v=q_v) * dq_v__dt
+
+    def stop_cond_S(_, y, __, eqs, c, s, ix):
+        _, _, _, dq_v__dt, T, q_v, RH = eqs.ode_helper(y, eqs, c, s, ix)
+        return eqs.dex(c, dpx__ρx=-c.g * s.w, dq_v=dq_v__dt, T=T, RH=RH, q_v=q_v)
+
+    eqs |= {
+        "temperature": {
+            "RH": lambda q_v, ρ_vs, ρ_d, ex: ρ_d * q_v / ρ_vs,
+            "ex": lambda c, T, e: T,
+            "T": lambda c, ex, e: ex,
+            "dex": lambda c, dpx__ρx, dq_v, T, RH, q_v: (dpx__ρx - dq_v * c.l_v)
+            / c.c_pd,
+            "stop_cond": stop_cond_T,
+        },
+        "saturation": {
+            "RH": lambda q_v, ρ_vs, ρ_d, ex: ex,
+            "ex": lambda c, T, e: e / p_vs(c, T),
+            "T": lambda c, ex, e: T_dew(c, e / ex),
+            "dex": lambda c, dpx__ρx, dq_v, T, RH, q_v: -q1(c, T=T, RH=RH)
+            * dpx__ρx
+            / c.g
+            + q2(c, T=T, RH=RH, q_v=q_v) * dq_v,
+            "stop_cond": stop_cond_S,
+        },
+    }[energy_var]
+
+    return namedtuple(typename="Eqs", field_names=eqs.keys())(**eqs)
+
+
+def ode_rhs(_, y, dy__dt, eqs, c, s, ix):
+    """ODE system right-hand-side with:
+    - work variable (`px`) corresponding to either dry or full air pressure,
+    - energy variable (`ex`) corresponding to either temperature or saturation ratio, and
+    - particle size variable (`x`) controled by an external variable transformation.
+
+    If `px` is dry pressure, and `ex` is temperature, the system matches eq. (13)
+    from Arabas & Shima 2017 (https://doi.org/10.5194/npg-24-535-2017)
+    """
+    ρx, r_w, dr_w__dt, dq_v__dt, T, q_v, RH = eqs.ode_helper(y, eqs, c, s, ix)
+    dy__dt[ix.px] = eqs.dpx__dt(c, s, ρx=ρx)
+    dy__dt[ix.x] = dr_w__dt / eqs.dr_w__dx(r_w=r_w)
+    dy__dt[ix.ex] = eqs.dex(c, dpx__ρx=-c.g * s.w, dq_v=dq_v__dt, T=T, RH=RH, q_v=q_v)
     return dy__dt
 
 
-def stop_cond(_, y, __, e, c, s, ix):
-    """returns the time derivative of RH, following eq. 7.22 in Rogers & Yau book
-    (generalised with dry/full air density choice); the value is used to detect
-    maximal saturation stopping point"""
-    ρx, ρ_vs, __, ___, dq_v__dt = e.ode_helper(y, e, c, s, ix)
-    q1 = (c.eps * c.l_v * c.g / c.R_d / c.c_pd / y[ix.T] - c.g / c.R_d) / y[ix.T]
-    q2 = ρx * (1 / ρ_vs + c.eps * c.l_v**2 / y[ix.px] / y[ix.T] / c.c_pd)
-    return q1 * s.w + q2 * dq_v__dt
-
-
-stop_cond.terminal = True
+def __ode_helper(y, eqs, c, s, ix):
+    """common calculations for ODE solution"""
+    r_w = eqs.r_w(c, x=y[ix.x])
+    q_v = s.q_t - eqs.q_l(c, s, r_w=r_w)
+    T = eqs.T(c, ex=y[ix.ex], e=eqs.e(c, px=y[ix.px], q_v=q_v))
+    ρ_d = eqs.ρ_d(c, px=y[ix.px], T=T, q_v=q_v)
+    ρ_vs = eqs.ρ_v(c, p_v=eqs.p_vs(c, T=T), T=T)
+    RH = eqs.RH(ρ_vs=ρ_vs, ρ_d=ρ_d, q_v=q_v, ex=y[ix.ex])
+    dr_w__dt = eqs.dr_w__dt(
+        c,
+        r_w=r_w,
+        ρ_v=ρ_vs * RH,
+        ρ_o=ρ_vs * eqs.RH_eq(c, s, r_w=r_w, r_d=s.r_d, T=T, κ=s.κ),
+    )
+    dq_v__dt = eqs.dq_v(c, s, r_w=r_w, dr_w=dr_w__dt)
+    return eqs.ρx(ρ_d, q_v), r_w, dr_w__dt, dq_v__dt, T, q_v, RH

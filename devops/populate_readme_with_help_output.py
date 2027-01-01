@@ -27,11 +27,11 @@ pattern = re.compile(
     re.DOTALL,
 )
 
-replacement = f"{START}{MARKDOWN}{END}"
+REPLACEMENT = f"{START}{MARKDOWN}{END}"
 
 readme = README.read_text()
 
-updated = pattern.sub(replacement, readme)
+updated = pattern.sub(REPLACEMENT, readme)
 
 if updated == readme:
     if START not in readme or END not in readme:
