@@ -1,3 +1,5 @@
+"""tests for the particle size spectrum samplig logic"""
+
 import math
 
 import numpy as np
@@ -28,7 +30,7 @@ def test_quantile_sample_multiple_kappas(n_sd, basic_2modes_args):
     # act
     cfg, _, __ = cfg_ccn(
         *constants(),
-        eqp=equations(work_var="dry pressure", energy_var="temperature"),
+        eqs=equations(work_var="dry pressure", energy_var="temperature"),
         **{**basic_2modes_args, "kappa": kappas_in},
         n_sd=n_sd,
     )

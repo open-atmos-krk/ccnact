@@ -37,7 +37,7 @@ def parcel(
     l_v: float = None,
     g: float = None,
     c_pd: float = None,
-    rho_l: float = None,
+    ρ_l: float = None,
     D_v: float = None,
     stop_at_s_max: bool = False,
     method: str = "LSODA",
@@ -54,7 +54,6 @@ def parcel(
     output_temperature=False,
     work_var="total pressure",
     energy_var="temperature",
-    approx="R&Y",
 ):
     """
     runs a simulation for the given parameters and returns a `namedtuple` composed
@@ -83,21 +82,18 @@ def parcel(
         applies to dry to total pressure
     - `energy_var`: "temperature" or "saturation" to select if the energy conservation
         is expressed in terms of temperature or saturation ratio
-    - `approx`: "R&Y" for Rogers and Yau approximation,  "R&W" for Rothenberg and Wang
-        approximation and "no" for no approximation
     """
 
-    c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, rho_l=rho_l, D_v=D_v)
+    c, si = constants(R_d=R_d, R_v=R_v, l_v=l_v, g=g, c_pd=c_pd, ρ_l=ρ_l, D_v=D_v)
 
     assert work_var in ("total pressure", "dry pressure")
     assert energy_var in ("temperature", "saturation")
-    assert approx in ("R&Y", "R&W", "no")
-    eqp = equations(work_var=work_var, energy_var=energy_var, approx=approx)
+    eqs = equations(work_var=work_var, energy_var=energy_var)
 
     assert n_stp is None or n_vol is None
     if n_vol is not None:
-        p_v = RH * eqp.p_vs(c, T)
-        ρ_v = eqp.ρ_v(c, p_v, T)
+        p_v = RH * eqs.p_vs(c, T)
+        ρ_v = eqs.ρ_v(c, p_v, T)
         ρ_d = (p - p_v) / c.R_d / T
         n_stp = tuple(n * c.ρ_stp / (ρ_d + ρ_v) for n in n_vol)
         del n_vol
@@ -108,7 +104,7 @@ def parcel(
     _, ix, s = cfg_ccn(
         c,
         si,
-        eqp,
+        eqs,
         w=w,
         sigma=sigma,
         RH=RH,
@@ -123,12 +119,12 @@ def parcel(
         p=p,
         sampling=sampling,
     )
-    y0 = initial_condition(eqp, c, s, ix)
+    y0 = initial_condition(eqs, c, s, ix)
     sol = solve(
         c=c,
         s=s,
         ix=ix,
-        eqp=eqp,
+        eqs=eqs,
         y0=y0,
         stop_at_s_max=stop_at_s_max,
         method=method,
@@ -136,9 +132,12 @@ def parcel(
     )
 
     output = {}
-    T = eqp.T(sol.y[ix.ex]) * si.K
-    r_w = eqp.r_w(c, x=sol.y[ix.x])
-    q_v = s.q_t - eqp.q_l(c, s, r_w=r_w)
+    r_w = eqs.r_w(c, x=sol.y[ix.x])
+    q_v = s.q_t - eqs.q_l(c, s, r_w=r_w)
+    ex = (
+        sol.y[ix.ex] * {"temperature": si.K, "saturation": si.dimensionless}[energy_var]
+    )
+    T = eqs.T(c, ex=ex, e=eqs.e(c, px=sol.y[ix.px] * si.Pa, q_v=q_v))
     if output_temperature:
         output["T"] = T
     if output_wet_radii:
@@ -147,14 +146,15 @@ def parcel(
         output["dry_radii"] = s.r_d
     if output_RH:
         px = sol.y[ix.px] * si.Pa
-        ρ_d = eqp.ρ_d(c, px=px, T=T, q_v=q_v)
-        output["RH"] = eqp.RH(
+        ρ_d = eqs.ρ_d(c, px=px, T=T, q_v=q_v)
+        output["RH"] = eqs.RH(
             q_v=q_v,
-            ρ_vs=eqp.ρ_v(c, p_v=eqp.p_vs(c, T=T), T=T),
+            ρ_vs=eqs.ρ_v(c, p_v=eqs.p_vs(c, T=T), T=T),
             ρ_d=ρ_d,
+            ex=ex,
         )
     if output_n_act_stp or output_n_aer_stp or output_act_flag:
-        act = r_w > eqp.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
+        act = r_w > eqs.r_c(c, s, r_d=s.r_d[:, None], T=T[None, :], κ=s.κ[:, None])
         if output_n_act_stp:
             output["n_act_stp"] = act[:, -1] @ s.ξ / s.m_d * c.ρ_stp
         if output_n_aer_stp:
@@ -171,7 +171,7 @@ def parcel(
 def cfg_ccn(
     c,
     si,
-    eqp,
+    eqs,
     *,
     w=2.5,
     sigma=0.072,
@@ -219,8 +219,8 @@ def cfg_ccn(
     )
     assert 0.975 * sum(cfg["norm"]) < sum(cfg["ξ"]) < 1.025 * sum(cfg["norm"])
 
-    e = RH * eqp.p_vs(c, T * si.K)
-    q_t = c.eps * e / (p * si.Pa - e)
+    e = RH * eqs.p_vs(c, T * si.K)
+    q_t = c.ε * e / (p * si.Pa - e)
     return (
         cfg,
         namedtuple(
@@ -238,11 +238,12 @@ def cfg_ccn(
             "Setup",
             (
                 s := {
-                    "px_0": eqp.px(p * si.Pa, e=e),  # initial dry/total presure
+                    "px_0": eqs.px(p * si.Pa, e=e),  # initial dry/total presure
                     "t_max": nt * dt * si.s,  # temporal extent
                     "q_t": q_t,  # total water
+                    "e_0": e,  # initial vapour partial pressure
                     "w": w * si.m / si.s,  # updraft speed
-                    "ex_0": eqp.ex(T=T * si.K),  # initial temp.
+                    "ex_0": eqs.ex(c=c, T=T * si.K, e=e),  # initial energy var
                     "κ": cfg["κ"],  # hygroscopicity
                     "σ_w": sigma * si.J / si.m**2,  # surf tension coef.
                     "m_d": cfg["Δv_m3_stp"] * si.m**3 * c.ρ_stp,

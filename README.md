@@ -84,7 +84,7 @@ parcel(
     l_v: float = None,
     g: float = None,
     c_pd: float = None,
-    rho_l: float = None,
+    ρ_l: float = None,
     D_v: float = None,
     stop_at_s_max: bool = False,
     method: str = 'LSODA',
@@ -100,8 +100,7 @@ parcel(
     output_multiplicity=False,
     output_temperature=False,
     work_var='total pressure',
-    energy_var='temperature',
-    approx='R&Y'
+    energy_var='temperature'
 )
     runs a simulation for the given parameters and returns a `namedtuple` composed
     of elements specified by the following flags (all returned values are in SI units):
@@ -129,8 +128,6 @@ parcel(
         applies to dry to total pressure
     - `energy_var`: "temperature" or "saturation" to select if the energy conservation
         is expressed in terms of temperature or saturation ratio
-    - `approx`: "R&Y" for Rogers and Yau approximation,  "R&W" for Rothenberg and Wang
-        approximation and "no" for no approximation
 
 ```
 <!-- END AUTO-GENERATED HELP -->
